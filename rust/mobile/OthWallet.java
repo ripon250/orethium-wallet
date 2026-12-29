@@ -16,7 +16,7 @@ public final class OthWallet {
         try {
             int prefix = password.length == 0 ? 0 : 64;
             if (password.length > 1024 || input == null || input == password ||
-                input.length <= prefix || input.length > 4096 + prefix)
+                input.length <= prefix || input.length > 8192 + prefix)
                 throw new IllegalArgumentException("Invalid handoff buffers");
             byte[] result = Loader.handoff(password, input);
             if (result == null || result.length <= 64 || result.length > 65536)

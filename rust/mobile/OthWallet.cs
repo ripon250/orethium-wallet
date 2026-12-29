@@ -28,7 +28,7 @@ namespace Orethium
             {
                 int prefix = password.Length == 0 ? 0 : 64;
                 if (password.Length > 1024 || input == null || input == password ||
-                    input.Length <= prefix || input.Length > 4096 + prefix)
+                    input.Length <= prefix || input.Length > 8192 + prefix)
                     throw new ArgumentException("Invalid handoff buffers");
                 byte[] result = new byte[65536];
                 ulong count = oth_handoff_v1(password, (UIntPtr)(uint)password.Length,

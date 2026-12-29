@@ -8,8 +8,8 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Win32;
 
-[assembly: System.Reflection.AssemblyVersion("0.11.0.18")]
-[assembly: System.Reflection.AssemblyFileVersion("0.11.0.18")]
+[assembly: System.Reflection.AssemblyVersion("0.11.0.19")]
+[assembly: System.Reflection.AssemblyFileVersion("0.11.0.19")]
 [assembly: System.Reflection.AssemblyProduct("Orethium Local Devnet")]
 
 internal sealed class OrethiumApp : Form {
@@ -75,7 +75,7 @@ internal sealed class OrethiumApp : Form {
 #if WALLET
         var native=new Button { Dock=DockStyle.Top, Height=38, Font=new Font("Consolas",10),
             ForeColor=Color.FromArgb(91,238,211), BackColor=Color.FromArgb(19,29,53),
-            FlatStyle=FlatStyle.Flat, Text="RUST   /   OFFLINE TRANSFER    >    SIGN A HANDOFF REQUEST",
+            FlatStyle=FlatStyle.Flat, Text="RUST   /   OFFLINE SIGNING    >    SIGN A HANDOFF REQUEST",
             TextAlign=ContentAlignment.MiddleCenter, Cursor=Cursors.Hand };
         native.FlatAppearance.BorderSize=0;
         native.Click+=(s,e)=>{

@@ -8,7 +8,7 @@ use aes_gcm::{
 use data_encoding::{BASE64, HEXLOWER};
 use orethium_local::{
     CHAIN_ID,
-    wallet::{MAX_REPLY, MAX_REQUEST, SEED_BYTES, TransferReview, key_from_seed},
+    wallet::{DeviceOrder, MAX_REPLY, SEED_BYTES, key_from_seed},
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -19,6 +19,7 @@ use zeroize::Zeroizing;
 const FORMAT: &str = "OTH-LOCAL-2-4";
 const AAD: &[u8] = b"orethium-local-1/encrypted-wallet/2/4";
 const TOKEN: usize = 64;
+const MAX_REQUEST: usize = 8192;
 const MAX_PASSWORD: usize = 1024;
 
 #[derive(Deserialize)]
@@ -29,28 +30,6 @@ struct Vault {
     salt: String,
     iv: String,
     data: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Order {
-    format: String,
-    chain_id: String,
-    from: String,
-    nonce: u64,
-    action: Action,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Action {
-    #[serde(rename = "type")]
-    kind: String,
-    to: String,
-    amount: u64,
-    network: String,
-    #[serde(default)]
-    memo: String,
 }
 
 fn decode<const N: usize>(text: &str) -> Option<[u8; N]> {
@@ -76,32 +55,27 @@ pub fn execute(password: &[u8], input: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let (approved, payload) = input.split_at(if password.is_empty() { 0 } else { TOKEN });
-    let (vault, order): (Vault, Order) = serde_json::from_slice(payload).ok()?;
-    if vault.format != FORMAT
-        || vault.address != order.from
-        || order.format != "OTH-REQUEST-1"
-        || order.chain_id != CHAIN_ID
-        || order.action.kind != "transfer"
+    // Serde also permits positional arrays for structs. Require the public
+    // JSON object shape, then deserialize the original bytes to catch duplicate
+    // keys rather than trusting a normalized JSON value.
+    let shape: serde_json::Value = serde_json::from_slice(payload).ok()?;
+    if !shape[0].is_object()
+        || !shape[1].is_object()
+        || !shape[1]["action"].is_object()
+        || shape[1]["action"]["payments"]
+            .as_array()
+            .is_some_and(|rows| rows.len() > 64 || rows.iter().any(|row| !row.is_object()))
     {
         return None;
     }
+    let (vault, order): (Vault, DeviceOrder) = serde_json::from_slice(payload).ok()?;
+    if vault.format != FORMAT {
+        return None;
+    }
+    let review = order.review(&vault.address).ok()?;
     let salt = decode::<16>(&vault.salt)?;
     let iv = decode::<12>(&vault.iv)?;
     let sealed = decode::<{ SEED_BYTES + 16 }>(&vault.data)?;
-    let a = order.action;
-    let payment = TransferReview {
-        network: a.network,
-        from: order.from,
-        to: a.to,
-        amount: a.amount,
-        confirmed_sequence: order.nonce.checked_sub(1)?,
-        // Offline approval is limited to this exact amount. We have no live
-        // balance or spending policy and never present these as network data.
-        available: a.amount,
-        limit: a.amount,
-        memo: a.memo,
-    };
-    let review = payment.review().ok()?;
     let token = HEXLOWER.encode(
         &Sha3_256::new()
             .chain_update(b"OTH/v1/encrypted-handoff/04\0")
@@ -109,17 +83,7 @@ pub fn execute(password: &[u8], input: &[u8]) -> Option<Vec<u8>> {
             .finalize(),
     );
     if password.is_empty() {
-        let text = format!(
-            "{}{} OTH\n\nFROM\n{}\n\nRECIPIENT\n{}\n\nNETWORK\n{}\n\nNEXT NONCE  {}\nPUBLIC MEMO  {}\n\nOFFLINE DEVNET · VERIFY NETWORK, NONCE AND FUNDS ON YOUR NODE.",
-            token,
-            review["displayOTH"].as_str()?,
-            payment.from,
-            payment.to,
-            payment.network,
-            order.nonce,
-            serde_json::to_string(&payment.memo).ok()?
-        );
-        return Some(text.into_bytes());
+        return Some(format!("{token}{review}").into_bytes());
     }
     if approved != token.as_bytes() || std::str::from_utf8(password).is_err() {
         return None;
@@ -137,11 +101,8 @@ pub fn execute(password: &[u8], input: &[u8]) -> Option<Vec<u8>> {
             Tag::<Aes256Gcm>::from_slice(&sealed[SEED_BYTES..]),
         )
         .ok()?;
-    let tx = payment
-        .approve(
-            &key_from_seed(&seed[..]).ok()?,
-            review["reviewId"].as_str()?,
-        )
+    let tx = order
+        .approve(&key_from_seed(&seed[..]).ok()?, &review)
         .ok()?;
     let reply =
         serde_json::to_vec(&json!({"format":"OTH-SIGNED-1","chainId":CHAIN_ID,"txs":[tx]})).ok()?;
@@ -223,5 +184,88 @@ mod tests {
         assert!(execute(&[], &serde_json::to_vec(&edit).unwrap()).is_none());
         assert!(!valid_size(0, MAX_REQUEST + 1));
         assert!(!valid_size(MAX_PASSWORD + 1, 100));
+    }
+
+    #[test]
+    fn batch_review_shows_every_row_and_rejects_changed_destination_or_amount() {
+        let (mut request, password) = fixture();
+        let to = request[1]["action"]["to"].clone();
+        let other = key_from_seed(&random_bytes::<SEED_BYTES>()[..])
+            .unwrap()
+            .address()
+            .unwrap();
+        request[1]["action"] = json!({"type":"multiTransfer","network":"a".repeat(64),
+            "payments":[{"to":to,"amount":1},{"to":other,"amount":1_000_000}],"memo":"Batch"});
+        let bytes = serde_json::to_vec(&request).unwrap();
+        let review = execute(&[], &bytes).unwrap();
+        let text = std::str::from_utf8(&review[TOKEN..]).unwrap();
+        assert!(text.starts_with("1.000001 OTH TOTAL\n2 RECIPIENTS"));
+        assert!(text.contains(&format!("01   0.000001 OTH\n{}", to.as_str().unwrap())));
+        assert!(text.contains(&format!("02   1 OTH\n{other}")));
+        let signed = execute(password.as_bytes(), &[&review[..TOKEN], &bytes].concat()).unwrap();
+        let tx = &serde_json::from_slice::<serde_json::Value>(&signed).unwrap()["txs"][0];
+        assert_eq!(tx["action"], request[1]["action"]);
+        verify_transaction(tx).unwrap();
+        for (path, value) in [
+            ("/1/action/payments/0/amount", json!(2)),
+            ("/1/action/network", json!("c".repeat(64))),
+            ("/1/action/payments", json!([{"to":to,"amount":1}])),
+        ] {
+            let mut changed = request.clone();
+            *changed.pointer_mut(path).unwrap() = value;
+            let payload = serde_json::to_vec(&changed).unwrap();
+            assert!(execute(&[], &payload).is_some());
+            assert!(execute(password.as_bytes(), &[&review[..TOKEN], &payload].concat()).is_none());
+        }
+    }
+
+    #[test]
+    fn malformed_and_ambiguous_device_orders_fail_before_unlock() {
+        let (mut request, _) = fixture();
+        let to = request[1]["action"]["to"].clone();
+        let from = request[1]["from"].clone();
+        let extra = key_from_seed(&random_bytes::<SEED_BYTES>()[..])
+            .unwrap()
+            .address()
+            .unwrap();
+        let id = "F".repeat(64);
+        for mut action in [
+            json!({"type":"multiTransfer","payments":[]}),
+            json!({"type":"multiTransfer","payments":[[to,1]]}),
+            json!({"type":"multiTransfer","payments":[{"to":from,"amount":1}]}),
+            json!({"type":"multiTransfer","payments":[{"to":to,"amount":0}]}),
+            json!({"type":"multiTransfer","payments":[{"to":to,"amount":1,"memo":"hidden"}]}),
+            json!({"type":"multiTransfer","payments":[{"to":to,"amount":1},{"to":to,"amount":2}]}),
+            json!({"type":"multiTransfer","payments":[{"to":to,"amount":1},{"to":extra,"amount":orethium_local::SUPPLY}]}),
+            json!({"type":"stake","amount":1,"validator":0}),
+            json!({"type":"unstake","amount":0,"validator":2}),
+            json!({"type":"stake","amount":10,"validator":8}),
+            json!({"type":"claimRewards","to":to}),
+            json!({"type":"sendToken","symbol":"OTH","to":to,"amount":1}),
+            json!({"type":"sendToken","symbol":"TO\nKEN","to":to,"amount":1}),
+            json!({"type":"revokeToken","symbol":"OO","spender":from,"expected":1}),
+            json!({"type":"unlockToken","symbol":"OO","id":"1"}),
+            json!({"type":"transferNft","id":id,"to":from}),
+            json!({"type":"cancelPayment","id":"a".repeat(64)}),
+            json!({"type":"cancelRotation","newKey":to}),
+            json!({"type":"cancelRecovery","owner":from}),
+            json!({"type":"approveToken","spender":to,"amount":9}),
+        ] {
+            action["network"] = json!("a".repeat(64));
+            request[1]["action"] = action;
+            assert!(execute(&[], &serde_json::to_vec(&request).unwrap()).is_none());
+        }
+        request[1]["action"] = json!({"type":"multiTransfer","network":"a".repeat(64),
+            "payments":[{"to":to,"amount":1}]});
+        let encoded = serde_json::to_string(&request).unwrap();
+        for field in ["amount", "type", "network", "nonce", "format"] {
+            let duplicate = encoded.replacen(
+                &format!("\"{field}\":"),
+                &format!("\"{field}\":1,\"{field}\":"),
+                1,
+            );
+            assert_ne!(duplicate, encoded);
+            assert!(execute(&[], duplicate.as_bytes()).is_none());
+        }
     }
 }

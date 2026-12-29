@@ -9,7 +9,7 @@ public enum OthWallet {
             for i in password.indices { password[i] = 0 }
         }
         let prefix = password.isEmpty ? 0 : 64
-        guard password.count <= 1024, input.count > prefix, input.count <= 4096 + prefix else {
+        guard password.count <= 1024, input.count > prefix, input.count <= 8192 + prefix else {
             throw Failure.rejected
         }
         var result = [UInt8](repeating: 0, count: 65_536)

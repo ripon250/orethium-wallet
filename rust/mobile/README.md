@@ -4,16 +4,35 @@ These separate Rust builds keep validator service dependencies out of the mobile
 
 ## Encrypted handoff API
 
-Build 18 adds `oth_handoff_v1`, `OthWallet.Handoff` for C#, and `OthWallet.handoff` for Java and Swift. The older unlocked-key API is unchanged.
+Build 19 extends `oth_handoff_v1`, `OthWallet.Handoff` for C#, and `OthWallet.handoff` for Java and Swift. The older unlocked-key API is unchanged.
 
-1. Load the device’s own password-encrypted Suite 04 backup. Bound the UTF-8 input to 4,096 bytes. Construct a JSON array containing exactly that backup and the `OTH-REQUEST-1` direct transfer. Do not accept caller-selected key material in an embedded web view.
+1. Load the device’s own password-encrypted Suite 04 backup. Construct a JSON array containing exactly the encrypted backup and one `OTH-REQUEST-1` object. Limit the combined input to 8,192 UTF-8 bytes. Do not accept caller-selected key material in an embedded web view.
 2. Call with an empty password. Split the raw result after 64 bytes. Retain those bytes as a review token and display all remaining UTF-8 text in native controls. Verify the account, network, balance, spending policy, next nonce, memo, recipient and amount separately. An offline signer cannot check any remote state.
 3. On explicit approval prepend the token to the exact original bytes. Call with a fresh writable password buffer of 1 to 1,024 UTF-8 bytes. A changed request or token is rejected. PBKDF2-HMAC-SHA256 with 600,000 iterations and authenticated AES-256-GCM match the existing encrypted format. Rust checks the derived address and both signatures. The reply is an `OTH-SIGNED-1` submission document. No networking occurs in this API.
 4. Erase mutable password buffers regardless of the result. Managed UI frameworks can retain temporary copies. Never log passwords, decrypted keys or raw vault inputs. Clear the review and pending result when the session ends. Only the host can ensure that a person actually approved the displayed details.
 
-Compile the Java and C# binding checks, placing `BindingCheck.exe` beside the DLL and Java classes in a separate directory. On Windows, `node rust/mobile/tests/handoff.mjs PATH_TO_DLL_DIRECTORY PATH_TO_JAVA_CLASSES` generates fresh browser-encrypted accounts and exercises both native APIs. It checks the amount, changed review token, password erasure and rejection of each altered signature.
+Compile the Java and C# binding checks, placing `BindingCheck.exe` beside the DLL and Java classes in a separate directory. On Windows, `node rust/mobile/tests/handoff.mjs PATH_TO_DLL_DIRECTORY PATH_TO_JAVA_CLASSES` generates fresh browser-encrypted accounts and exercises both native APIs. It exercises all twelve action types, including a 64-recipient payment, and checks label prefixes, the full returned action, changed review tokens, password erasure and each independently altered signature.
 
-## Signing a transfer
+### Allowed encrypted orders
+
+Every order has exactly `format` set to `OTH-REQUEST-1`, `chainId` set to `orethium-local-1`, the original account `from`, a positive safe-integer `nonce` and an `action` object. Every action includes its `type` and the verified `network` of 64 lowercase hexadecimal characters. The table lists the remaining fields. Unknown fields and unsupported operations are rejected.
+
+| Action | Required review |
+|---|---|
+| `transfer` | Check `to`, `amount` in micro-OTH and optional public `memo`. |
+| `multiTransfer` | Check every `payments` entry with exactly `to` and `amount`. Compare the total, all 1–64 distinct recipients and optional shared `memo`. |
+| `stake`, `unstake` | Check the direction, `amount` and numeric `validator` seat 1–7. Verify the actual roster and current seat owner independently. |
+| `claimRewards` | No extra fields. The node determines the entire available reward. |
+| `sendToken` | Check `symbol`, `to` and `amount` in raw atomic units. Verify the token issuer and decimals separately. |
+| `revokeToken` | Check `symbol`, `spender` and the current positive allowance revision in `expected`. |
+| `unlockToken` | Check `symbol` and the full lock transaction `id`. Verify maturity and amount on the node. |
+| `transferNft` | Check the full issuance transaction `id` and `to`. This transfers ownership. |
+| `cancelPayment` | Check `id` against the pending multisignature payment you proposed. |
+| `cancelRotation`, `cancelRecovery` | No extra fields. Inspect the pending controller change on a trusted node before cancelling it. |
+
+Transaction IDs use 64 uppercase hexadecimal characters. Supplied amounts must be positive integers at most 1,000,000,000,000,000. The same cap applies to the sum of a batch. An omitted memo becomes an empty string. The encrypted signer has no access to balances, committee metadata, expiry times or live authorization. Review every row on a trusted display. Check the same network and simulate before submitting. A signature does not establish that execution will succeed.
+
+## Signing a transfer with the lower-level unlocked-key API
 
 The device API handles direct OTH transfers signed by the account's original Suite 04 key pair. Every signature includes ML-DSA-65 and SLH-DSA-SHA2-192f. The signer verifies the result before returning it. There is no generic signing endpoint, wallet server, signing key output or broadcasting method. Rotated authorities, other suites, session keys, mining and multisig workflows use their existing clients.
 

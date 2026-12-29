@@ -2,7 +2,7 @@
 
 Use these clients with local test OTH only. The same bundled wallet runs in a Chromium extension, on a standalone HTML page and inside the Android and iPhone shells. It has no node access. The separate Orethium website reads balances, checks the sender's next nonce, simulates transfers and submits them after confirmation.
 
-## Verify build 18 before signing
+## Verify build 19 before signing
 
 Keep the original encrypted backup separate. Compare the downloaded file with the signed catalog using a trusted checkout and its independently confirmed key pin. From the full source root run `node tools/verify-downloads.mjs ../downloads Orethium-Wallet-0.11.0-extension.zip`. Supply your own download folder, the exact file name and the matching `Orethium-0.11.0-Builds.json` in that folder. For an Android update verify build code 18 and the same local signing identity before installing over an existing wallet. Never uninstall your only copy to resolve a certificate conflict.
 
@@ -82,7 +82,7 @@ The mobile shells exchange JSON using explicit copy and paste. A Hybrid 04 packe
 - The extension has no host permissions or content scripts. The Android app has no internet permission, blocks network loads and accepts only bundled resources. The iOS shell uses a nonpersistent WebView, a local file URL, restricted navigation and an app-switcher cover. All clients block network connections through a content security policy.
 - Mobile clipboard exports are explicit. Android marks copied text sensitive and iOS requests device-local pasteboard storage with a two-minute expiry. Clipboard managers may still retain sensitive text. Keep exported material under your control.
 
-The wallet accepts only a direct native OTH transfer from its own address. It excludes smart-contract calls, token sends, sponsored payments, recovered accounts controlled by other addresses and multisignature flows. Checksums detect errors but do not prove identity. Network IDs bind signed actions to one installation. These local prototypes have not been independently audited.
+Suite 04 can sign the twelve requests listed below from the original account. Older formats remain limited to direct OTH transfers. Smart-contract calls, sponsored transactions, adding spending authority, recovery by another address and approving multisignature payments remain excluded. Checksums detect errors but do not prove identity. Network IDs bind signed actions to one installation. These local prototypes have not been independently audited.
 
 ## Implement key recovery in another wallet
 
@@ -94,11 +94,20 @@ Orethium uses [BIP-39](https://github.com/bitcoin/bips/blob/master/bip-0039.medi
 4. The plaintext format is `OTHSK1.<suite>.<seed>.<address>`. Suite is the literal string `03` or `04`. The seed is the 80-byte or 104-byte combined signing seed respectively, encoded in unpadded canonical base64url. Regenerate the full public address and reject any mismatch. The address comparison catches transcription errors. It does not authenticate the supplier.
 5. Keep all key derivation local. Never pass passwords, phrases or private keys to RPC or Explorer. Signatures are domain-separated by transaction or message type. Validate the intended network ID and destination on a trusted device before approval.
 
-## Native transfer confirmation
+## Native confirmation
 
-On Android and iOS, use **Transfer** from a Hybrid 04 account. Paste a direct handoff request or prepare it manually. **Review on device** opens a second, native confirmation. Check the entire recipient, network, nonce, amount and memo against a trusted node. The offline wallet does not know your available funds or active spending rules. Enter the wallet password in that native prompt. A cancellation, lock, invalid encrypted backup or missing Rust library stops the request. There is no automatic fallback signer.
+The request builder supports direct and multi-recipient OTH payments. Developers can also prepare one of the following typed `OTH-REQUEST-1` actions for the original Suite 04 signer. Every action requires the full lowercase hexadecimal network ID. The signed JSON contains a single transaction.
 
-The browser extension and standalone page sign in JavaScript. Device creation, unlock, backup, restore and historical wallet formats still use the bundled interface. Each new mobile direct-transfer approval decrypts the encrypted backup again inside Rust. Only the public order and signed JSON cross the transfer bridge. The dialog never broadcasts. Use disposable test accounts and review the signed result on your own node.
+- **Payments** support `transfer` and `multiTransfer`. Review every destination, amount, shared public memo and total. Batches support 1–64 unique recipients and exclude the sender.
+- **Staking** supports `stake`, `unstake` and `claimRewards`. Verify the seat on the current committee, the amount and the direction. A claim requests all available rewards.
+- **Assets** support `sendToken`, `revokeToken`, `unlockToken` and `transferNft`. Review raw token units, spender, allowance revision, lock or issuance transaction ID and recipient as applicable.
+- **Cancellations** support `cancelPayment`, `cancelRotation` and `cancelRecovery`. Verify the pending request first. Rotation and recovery cancellations keep the existing controller.
+
+The encrypted backup and order together must fit in 8,192 UTF-8 bytes including the JSON array delimiters. Each reply is limited to 65,536 bytes. The complete input contract is in the source checkout under `rust/mobile/README.md`.
+
+On Android and iOS, use **Transfer** from a Hybrid 04 account. Paste a supported handoff request or prepare a direct transfer manually. **Review on device** opens a second, native confirmation. Check the entire recipient, network, nonce, amount and memo against a trusted node. The offline wallet does not know your available funds or active spending rules. Enter the wallet password in that native prompt. A cancellation, lock, invalid encrypted backup or missing Rust library stops the request. There is no automatic fallback signer.
+
+The browser extension and standalone page sign in JavaScript. Device creation, unlock, backup, restore and historical wallet formats still use the bundled interface. Each Suite 04 mobile signing approval decrypts the encrypted backup again inside Rust. Only the public order and signed JSON cross the transfer bridge. The dialog never broadcasts. Use disposable test accounts and review the signed result on your own node.
 
 ## Developer notes
 

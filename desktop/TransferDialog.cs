@@ -17,7 +17,7 @@ internal sealed class TransferDialog : Form {
     private readonly TextBox password = new TextBox();
     private readonly Button selectBackup = ActionButton("01   ENCRYPTED BACKUP");
     private readonly Button selectOrder = ActionButton("02   UNSIGNED REQUEST");
-    private readonly Button approve = ActionButton("SIGN TRANSFER");
+    private readonly Button approve = ActionButton("SIGN REQUEST");
     private readonly Button save = ActionButton("SAVE SIGNED JSON");
     private readonly Label info = new Label();
     private string backup, order;
@@ -37,7 +37,7 @@ internal sealed class TransferDialog : Form {
         } catch (ArgumentException) { /* The library must reject a malformed order. */ }
     }
     internal TransferDialog() {
-        Text="ORETHIUM   /   OFFLINE TRANSFER";
+        Text="ORETHIUM   /   OFFLINE SIGNING";
         StartPosition=FormStartPosition.CenterParent;
         BackColor=Night;
         ForeColor=Color.White;
@@ -56,7 +56,7 @@ internal sealed class TransferDialog : Form {
         summary.Dock=DockStyle.Fill; summary.Multiline=true; summary.ReadOnly=true;
         summary.BackColor=Panel; summary.ForeColor=Color.White; summary.BorderStyle=BorderStyle.FixedSingle;
         summary.ScrollBars=ScrollBars.Vertical; summary.Font=new Font("Consolas",11);
-        summary.Text="Choose an OTH-LOCAL-2-4 encrypted wallet and a direct OTH-REQUEST-1 transfer. Check the recipient, network and nonce on a trusted display before entering your password.";
+        summary.Text="Choose an OTH-LOCAL-2-4 encrypted wallet and an OTH-REQUEST-1 file. Check every payment, delegation, reward or token detail on a trusted display before entering your password.";
         ui.Controls.Add(summary,0,2); ui.SetColumnSpan(summary,2);
         info.Dock=DockStyle.Fill; info.ForeColor=Color.FromArgb(255,208,114);
         info.TextAlign=ContentAlignment.MiddleLeft; info.Text="TEST OTH ONLY   /   NOTHING IS BROADCAST";
@@ -86,14 +86,14 @@ internal sealed class TransferDialog : Form {
     private void Choose(bool isBackup) {
         if(working)return;
         using(var picker=new OpenFileDialog { CheckFileExists=true, Multiselect=false, RestoreDirectory=true,
-            Filter="Orethium JSON (*.json)|*.json", Title=isBackup?"Choose encrypted Suite 04 wallet":"Choose unsigned transfer" }) {
+            Filter="Orethium JSON (*.json)|*.json", Title=isBackup?"Choose encrypted Suite 04 wallet":"Choose unsigned request" }) {
             if(picker.ShowDialog(this)!=DialogResult.OK)return;
             reviewed=receipt=null;
             password.Clear(); summary.Clear();
             if(isBackup)backup=null; else order=null;
             try {
                 using(var file=picker.OpenFile()) {
-                    if(file.Length<1 || file.Length>4096)throw new InvalidDataException();
+                    if(file.Length<1 || file.Length>8192)throw new InvalidDataException();
                     using(var reader=new StreamReader(file,Utf8,false)) {
                         string json=reader.ReadToEnd().TrimStart('\uFEFF');
                         if(isBackup)backup=json; else order=json;
@@ -109,7 +109,7 @@ internal sealed class TransferDialog : Form {
                 reviewed=new byte[64+input.Length];
                 Buffer.BlockCopy(review,0,reviewed,0,64);
                 Buffer.BlockCopy(input,0,reviewed,64,input.Length);
-                info.Text="REVIEW THE FULL TRANSFER AND VERIFY ALL FIELDS BEFORE SIGNING.";
+                info.Text="SCROLL THROUGH EVERY FIELD AND RECIPIENT BEFORE SIGNING.";
             } catch (Exception) {
                 reviewed=null;
                 info.Text="CANNOT REVIEW. CHECK THE FILES AND NATIVE LIBRARY.";

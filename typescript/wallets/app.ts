@@ -1,7 +1,11 @@
 /// <reference path="./platform.d.ts" />
 import { createWallet, sign, qr, unlock, validAddress, importPrivateSeed, exportPrivateSeed, recoverPhrase, normalizePhrase, newRecoveryPhrase } from '../client/browser.js'
 import { parseEnvelope } from '../web/envelope.js'
-import { readRequest } from '../web/portable.js'
+type Vault = Parameters<typeof unlock>[0]
+type Snapshot = {network:string;tip:string;available:number;staked:number;height:number;tokens:[string,number][]}
+type Prompt = {resolve:(text:string)=>void;reject:(reason:Error)=>void}
+import type { Handoff } from '../web/portable.js'
+import { readRequest, readHandoff } from '../web/portable.js'
 import lockIcon from 'lucide-static/icons/lock-keyhole.svg'
 import copyIcon from 'lucide-static/icons/copy.svg'
 import arrowIcon from 'lucide-static/icons/arrow-up-right.svg'
@@ -10,7 +14,7 @@ import backIcon from 'lucide-static/icons/arrow-left.svg'
 import keyIcon from 'lucide-static/icons/key-round.svg'
 import saveIcon from 'lucide-static/icons/download.svg'
 
-const $ = id => document.getElementById(id)
+const $ = (id: string) => document.getElementById(id)!
 function field(id:string) {
   const element = $(id)
   if (!(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement)) {
@@ -18,7 +22,7 @@ function field(id:string) {
   }
   return element
 }
-function submitButton(form) {
+function submitButton(form: HTMLFormElement) {
   const button=form.querySelector('button[type=submit]')
   if (!(button instanceof HTMLButtonElement)) throw Error('Missing wallet submit button')
   return button
@@ -37,25 +41,29 @@ const policies = new Map([
   ['OTH-LOCAL-2-3', {tag:3, label:'Hybrid 03', description:'ML-DSA-65 + SLH-DSA-SHA2-128s'}],
   ['OTH-LOCAL-1', {tag:undefined, label:'Legacy only', description:'Single ML-DSA-65 signature'}]
 ])
-const bytes = value => Uint8Array.from(atob(value), c => c.charCodeAt(0))
-const policy = () => policies.get(vault.format)
+const bytes = (value: string) => Uint8Array.from(atob(value), c => c.charCodeAt(0))
+function activeVault(){
+  if (!vault) throw Error('Wallet locked.')
+  return vault
+}
+const policy = () => policies.get(activeVault().format)!
 function suiteBadge() {
   const {tag,label,description} = policy()
   return '<div class="suite'+(!tag?' legacy':'')+'"><b>'+label+'</b><span>'+description+'</span></div>' +
     (!tag ? '<p class="caution">Legacy networks only. This key cannot sign for a hybrid account.</p>' : '')
 }
-function validateVault(item) {
+function validateVault(item: Vault) {
   check(item && Object.keys(item).sort().join(',')==='address,data,format,iv,salt' &&
     Object.values(item).every(v=>typeof v==='string') && policies.has(item.format),
     'Choose a complete encrypted Hybrid 04, Hybrid 03 or legacy OTH backup.')
   return item
 }
-function assertWallet(item,wallet) {
-  const tag = policies.get(item.format).tag
+function assertWallet(item: Vault,wallet: Awaited<ReturnType<typeof unlock>>) {
+  const tag = policies.get(item.format)!.tag
   check(wallet.algorithm===tag,'The key and wallet format differ.')
   if(tag) parseEnvelope(bytes(wallet.publicKey),'publicKey',tag)
 }
-async function openVault(item,pass) {
+async function openVault(item: Vault,pass: string) {
   const wallet = await unlock(item,pass)
   try {
     assertWallet(item,wallet)
@@ -65,14 +73,14 @@ async function openVault(item,pass) {
     throw e
   }
 }
-const btn = (id,label,icon='',cls='') =>
+const btn = (id: string,label: string,icon='',cls='') =>
   '<button type="button" id="'+id+'" class="'+cls+'">'+icon+label+'</button>'
-const password = (id,label) => '<label>'+label+'<input type="password" id="'+id+'" required maxlength="256" autocomplete="off" autocapitalize="off" spellcheck="false"></label>'
-const head = (title,text) => '<h1>'+title+'</h1><p>'+text+'</p>'
+const password = (id: string,label: string) => '<label>'+label+'<input type="password" id="'+id+'" required maxlength="256" autocomplete="off" autocapitalize="off" spellcheck="false"></label>'
+const head = (title: string,text: string) => '<h1>'+title+'</h1><p>'+text+'</p>'
 const hero = '<div class="solar"><img src="oth.png" alt=""></div>'
-const input = (id, label, lines=4) => '<label>'+label+'<textarea id="'+id+'" rows="'+lines+'" maxlength="12000" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" required></textarea></label>'
+const input = (id: string, label: string, lines=4) => '<label>'+label+'<textarea id="'+id+'" rows="'+lines+'" maxlength="12000" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" required></textarea></label>'
 // Imported data and signing details never become part of a page template.
-function line(name,value) {
+function line(name: string,value: unknown) {
   const pair=document.createElement('div')
   pair.className='pair'
   const label=document.createElement('small')
@@ -83,11 +91,11 @@ function line(name,value) {
   pair.append(label,detail)
   return pair
 }
-const fmt = n => String(Math.floor(n / 1e6)) + (n % 1e6 ? '.' + String(n % 1e6).padStart(6, '0').replace(/0+$/, '') : '')
-let vault, timer, epoch = 0, unlocked = false, busy = false, snapshot = null
-let loading=true, storageError='', readSequence=0, storageRecord=null
+const fmt = (n: number) => String(Math.floor(n / 1e6)) + (n % 1e6 ? '.' + String(n % 1e6).padStart(6, '0').replace(/0+$/, '') : '')
+let vault: Vault|null, timer: ReturnType<typeof setTimeout>, epoch = 0, unlocked = false, busy = false, snapshot: Snapshot|null = null
+let loading=true, storageError='', readSequence=0, storageRecord: string|null=null
 const wrapped = () => !!android?.protectedVault?.()
-let sequence = 0, pending, approval
+let sequence = 0, pending: (Prompt&{request:number})|null, approval: (Prompt&{id:number})|null
 // The device supplies its own encrypted backup. No password, decrypted seed or
 // signing key crosses this bridge. Native review is mandatory on Suite 04 mobile.
 function cancelApproval() {
@@ -104,7 +112,7 @@ if (android) window.addEventListener('message', event=>{
   if(!event.data.startsWith(prefix))return
   approval.resolve(event.data.slice(prefix.length))
 })
-async function nativeTransfer(order:{format:'OTH-REQUEST-1';chainId:string;from:string;nonce:number;action:{type:string;network:string;to:string;amount:number;memo:string}}) {
+async function nativeTransfer(order:Handoff) {
   check(!approval && !document.hidden,'Unlock the app to review this transfer.')
   const id=++sequence
   try {
@@ -112,7 +120,7 @@ async function nativeTransfer(order:{format:'OTH-REQUEST-1';chainId:string;from:
       approval={id,resolve,reject}
       const text=JSON.stringify(order)
       if(android)android.reviewTransfer(id,text)
-      else ios.postMessage({op:'reviewTransfer',text}).then(resolve,reject)
+      else ios!.postMessage({op:'reviewTransfer',text}).then(resolve,reject)
     })
     check(raw && typeof raw==='string' && new TextEncoder().encode(raw).length<=65536,
       'Transfer canceled or rejected by the device.')
@@ -120,7 +128,9 @@ async function nativeTransfer(order:{format:'OTH-REQUEST-1';chainId:string;from:
     const tx=result?.txs?.[0]
     check(result?.format==='OTH-SIGNED-1' && result.chainId===chain && result.txs.length===1 &&
       tx?.from===order.from && tx.chainId===chain && tx.nonce===order.nonce &&
-      Object.keys(tx.action).length===5 && Object.keys(order.action).every(k=>order.action[k]===tx.action[k]),
+      Object.keys(tx).sort().join(',')==='action,chainId,from,id,nonce,publicKey,signature' &&
+      Object.keys(tx.action).length===Object.keys(order.action).length &&
+      JSON.stringify(readHandoff({...order,action:tx.action},order.from,validAddress,true))===JSON.stringify(order),
       'Device returned a different transfer.')
     parseEnvelope(bytes(tx.publicKey),'publicKey',current)
     parseEnvelope(bytes(tx.signature),'signature',current)
@@ -129,12 +139,12 @@ async function nativeTransfer(order:{format:'OTH-REQUEST-1';chainId:string;from:
     if(approval?.id===id)approval=null
   }
 }
-function biometric(enroll) {
+function biometric(enroll: boolean) {
   check(!pending && android?.biometric,'Wait for the device prompt to finish.')
   return new Promise<string>((resolve,reject)=>{
     const request=++sequence
     pending={request,reject,resolve}
-    try { android.biometric(request,enroll) }
+    try { android!.biometric(request,enroll) }
     catch { pending=null; reject(Error('Device protection unavailable.')) }
   })
 }
@@ -152,13 +162,13 @@ function fail(message:string) {
   $('error').hidden = false
   $('error').scrollIntoView({block:'nearest'})
 }
-function check(value,message) { if (!value) throw Error(message) }
+function check(value: unknown,message: string) { if (!value) throw Error(message) }
 async function readVault() {
   if (android) return android.load()
   if (ios) return ios.postMessage({op:'load'})
   return localStorage.getItem(storeKey)
 }
-async function store(value,alive) {
+async function store(value: Vault,alive: ()=>boolean) {
   const text = JSON.stringify(value)
   if (android) check(android.save(text), 'Device storage failed.')
   else if (ios) check(await ios.postMessage({op:'save',text}), 'Device storage failed.')
@@ -211,7 +221,7 @@ function page(markup:string,back?:()=>void) {
   resetTimer()
   window.scrollTo(0,0)
 }
-async function copy(button,value) {
+async function copy(button: HTMLElement,value: string) {
   try {
     if (android) check(android.copy(value), 'Unable to copy.')
     else if (ios) await ios.postMessage({op:'copy',text:value})
@@ -221,8 +231,8 @@ async function copy(button,value) {
     setTimeout(()=>{if(button.isConnected)button.replaceChildren(...children)},1300)
   } catch { fail('Select the text and copy it manually.') }
 }
-function form(fn) {
-  const target=main.querySelector('form')
+function form(fn: (alive:()=>boolean)=>unknown) {
+  const target=main.querySelector('form')!
   target.onsubmit=async event=>{
     event.preventDefault()
     if(busy)return
@@ -244,7 +254,7 @@ function form(fn) {
     // writer's own document. Check again before using a decrypted wallet.
     const alive=()=>token===epoch && target.isConnected && currentVault()
     try { if(alive())await fn(alive) }
-    catch(e){ if(alive()) fail(e.message || 'Operation failed.') }
+    catch(e){ if(alive()) fail((e instanceof Error ? e.message : String(e)) || 'Operation failed.') }
     finally {
       if(token===epoch)busy=false
       for(const field of fields)field.disabled=false
@@ -289,17 +299,17 @@ function landing() {
   page(hero+head('Welcome back','Unlock your local wallet to receive test OTH or sign a transfer.')+
     '<form>'+suiteBadge()+'<div class="key break" id="lockedAddress"></div>'+password('password','Wallet password')+
     '<button type="submit" class="primary">Unlock wallet</button></form>')
-  $('lockedAddress').textContent=vault.address
+  $('lockedAddress').textContent=activeVault().address
   form(async alive=>{
     const pass=field('password').value
     field('password').value=''
-    const wallet=await openVault(vault,pass)
+    const wallet=await openVault(activeVault(),pass)
     wallet.secretKey.fill(0)
     if(alive()) home()
   })
 }
 function protect() {
-  const ready=android.canProtect()
+  const ready=android!.canProtect()
   page(head('Device protection',ready?
     'Add a second lock using Android Keystore. Changing enrolled biometrics or your device lock may permanently prevent access on this device. The separate wallet password remains required.':
     'A hardware-backed Android 11 or newer device with strong biometrics enrolled is required. Your encrypted wallet is still password protected.')+
@@ -310,7 +320,7 @@ function protect() {
   form(async alive=>{
     const pass=field('password').value
     field('password').value=''
-    const wallet=await openVault(vault,pass)
+    const wallet=await openVault(activeVault(),pass)
     wallet.secretKey.fill(0)
     if(!alive())return
     const result=await biometric(true)
@@ -335,7 +345,7 @@ function words(){
     $('recorded').onclick=()=>recover(false,phrase)
   }
 }
-function recover(isKey,expected=''){
+function recover(isKey: boolean,expected=''){
   page(head(isKey?'Import private key':expected?'Check your backup':'Restore from words',
     'Use Orethium test keys only. A unique password of at least 12 characters protects this device. Your recovery words will not be saved.')+
     '<form data-sensitive>'+password('material',isKey?'OTHSK1 private key':expected?'Re-enter your phrase':'12 or 24 words in order')+
@@ -346,7 +356,7 @@ function recover(isKey,expected=''){
     const pass=field('password').value, raw=field('material').value
     check(pass===field('confirm').value,'Passwords do not match.')
     if(expected)check(normalizePhrase(raw)===expected,'The phrase does not match. Check each word.')
-    main.querySelector('form').reset()
+    main.querySelector('form')!.reset()
     const {wallet,vault:next}=await (isKey?importPrivateSeed(raw,pass):recoverPhrase(raw,pass))
     try {
       assertWallet(validateVault(next),wallet)
@@ -368,7 +378,7 @@ function showPrivate(){
   form(async alive=>{
     const pass=field('password').value
     field('password').value=''
-    const key=await exportPrivateSeed(vault,pass)
+    const key=await exportPrivateSeed(activeVault(),pass)
     if(!alive())return
     page(head('Private signing key','Never share this key. Close this screen as soon as you have recorded it.')+
       '<div class="stack" data-sensitive><textarea translate="no" readonly spellcheck="false" id="plain" rows="7" aria-label="Private signing key"></textarea>'+
@@ -383,12 +393,12 @@ function loadBalances(){
   attachFile()
   form(()=>{
     const report=parseJSON(field('json').value)
-    const amount=n=>Number.isSafeInteger(n)&&n>=0
-    const validHash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)
+    const amount=(n: number)=>Number.isSafeInteger(n)&&n>=0
+    const validHash=(v: unknown)=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)
     const seen=new Set()
-    check(report?.format==='OTH-BALANCES-1' && report.address===vault.address && validHash(report.network) &&
+    check(report?.format==='OTH-BALANCES-1' && report.address===activeVault().address && validHash(report.network) &&
       validHash(report.tip) && amount(report.height) && amount(report.available) && amount(report.staked) &&
-      Array.isArray(report.tokens) && report.tokens.every(t=>Array.isArray(t)&&t.length===2&&
+      Array.isArray(report.tokens) && report.tokens.every((t: unknown)=>Array.isArray(t)&&t.length===2&&
         typeof t[0]==='string' && /^[A-Z][A-Z0-9]{1,11}$/.test(t[0])&&t[0]!=='OTH'&&amount(t[1])&&
         !seen.has(t[0])&&seen.add(t[0])), 'Check the balance snapshot and address.')
     snapshot=report
@@ -415,14 +425,14 @@ function fileInput() {
   return mobile ? '' : '<label>Or choose a JSON file<input id="file" type="file" accept=".json,application/json"></label>'
 }
 function attachFile() {
-  const picker=$('file')
+  const picker=$('file') as HTMLInputElement
   if(!picker)return
   if(!(picker instanceof HTMLInputElement) || picker.type!=='file')throw Error('Missing wallet file picker')
   const field=$('json')
   if(!(field instanceof HTMLTextAreaElement) || !field.form)throw Error('Missing wallet import field')
   const submit=submitButton(field.form)
   picker.onchange=async()=>{
-    const file=picker.files[0]
+    const file=picker.files![0]
     if(!file)return
     // Never leave another backup, snapshot or transfer selected on a failed read.
     field.value=''
@@ -434,14 +444,14 @@ function attachFile() {
       check(text.length<=field.maxLength,'JSON exceeds the 12,000 character limit.')
       field.value=text
       $('error').hidden=true
-    } catch(e) { if(field.isConnected)fail(e.message) }
+    } catch(e) { if(field.isConnected)fail((e instanceof Error ? e.message : String(e))) }
     finally {
       picker.value=''
       picker.disabled=field.readOnly=submit.disabled=false
     }
   }
 }
-function setup(restore,previous=false) {
+function setup(restore: boolean,previous=false) {
   page(head(previous?'Restore older keys':restore?'Restore Hybrid 04':'Create Hybrid 04',restore?
     (previous?'Use OTH-LOCAL-2-3 or OTH-LOCAL-1. Your address keeps its original signing scheme. Legacy keys work only on older networks.':
       'Use an encrypted OTH-LOCAL-2-4 backup and its original password.'):
@@ -460,7 +470,7 @@ function setup(restore,previous=false) {
     let next
     if(restore){
       const candidate=validateVault(parseJSON(field('json').value))
-      check((policies.get(candidate.format).tag===current)!==previous,
+      check((policies.get(candidate.format)!.tag===current)!==previous,
         previous?'Use Restore Hybrid 04 backup.':'Use the separate older backup option.')
       const wallet=await openVault(candidate,pass)
       wallet.secretKey.fill(0)
@@ -469,7 +479,7 @@ function setup(restore,previous=false) {
       const result=await createWallet(pass,current)
       try {
         next=validateVault(result.vault)
-        check(policies.get(next.format).tag===current,'Hybrid 04 keys required.')
+        check(policies.get(next.format)!.tag===current,'Hybrid 04 keys required.')
         assertWallet(next,result.wallet)
       } finally { result.wallet.secretKey.fill(0) }
     }
@@ -492,10 +502,10 @@ function home() {
     balances()+btn('backup','Encrypted backup',keyIcon)+(policy().tag?btn('reveal','Export private key',lockIcon):'')+
     (android?.biometric?(wrapped()?'<div class="suite"><b>Biometric</b> Hardware lock active</div>':btn('protect','Device protection',lockIcon)):'')+
     '<small>Track live activity in Explorer. This device locks after two idle minutes.</small></div>')
-  $('address').textContent=vault.address
+  $('address').textContent=activeVault().address
   fillBalances()
   $('copy').setAttribute('aria-label','Copy address')
-  $('copy').onclick=()=>copy($('copy'),vault.address)
+  $('copy').onclick=()=>copy($('copy'),activeVault().address)
   $('receive').onclick=receive
   $('send').onclick=request
   $('backup').onclick=()=>{if(currentVault())output(true,JSON.stringify(vault))}
@@ -507,14 +517,14 @@ function receive() {
   page(head('Receive OTH','Share this public address exactly as shown. Letter case matters.')+
     '<img class="qr" id="qr" alt="Receiving address QR"><div class="panel key address" id="receivingAddress"></div>'+
     '<div class="stack">'+btn('copy','Copy address',copyIcon,'primary')+btn('invoice','Create payment request',qrIcon)+'</div>',home)
-  $('receivingAddress').textContent=vault.address
+  $('receivingAddress').textContent=activeVault().address
   $('invoice').onclick=invoice
   const image=$('qr')
   if(!(image instanceof HTMLImageElement))throw Error('Missing address QR')
-  qr(vault.address).then(src=>{if(image.isConnected)image.src=src}).catch(()=>{
+  qr(activeVault().address).then(src=>{if(image.isConnected)image.src=src}).catch(()=>{
     if(image.isConnected)fail('Use the displayed address. QR generation failed.')
   })
-  $('copy').onclick=()=>copy($('copy'),vault.address)
+  $('copy').onclick=()=>copy($('copy'),activeVault().address)
 }
 function invoice() {
   page(head('Request OTH','Create a public request for Connect. It expires in one hour. Confirm the network ID on your own node and use a fresh reference.')+
@@ -527,7 +537,7 @@ function invoice() {
     const raw=field('amount').value.trim()
     check(/^\d{1,10}(\.\d{1,6})?$/.test(raw),'Use up to six decimal places.')
     const [whole,fraction='']=raw.split('.')
-    const request={format:'OTH-PAY-1',to:vault.address,network:field('network').value.trim(),
+    const request={format:'OTH-PAY-1',to:activeVault().address,network:field('network').value.trim(),
       amount:Number(whole)*1e6+Number(fraction.padEnd(6,'0')),reference:field('reference').value.trim(),expiresAt:Date.now()+3600000}
     readRequest(request,request.network,validAddress)
     const text=JSON.stringify(request)
@@ -563,49 +573,51 @@ function manual() {
     check(/^\d{1,10}(\.\d{1,6})?$/.test(amount),'Use up to six decimal places.')
     check(/^[1-9][0-9]*$/.test(nonce),'Enter the next positive integer nonce.')
     const [whole,fraction='']=amount.split('.')
-    review({format:'OTH-REQUEST-1',chainId:chain,from:vault.address,nonce:Number(nonce),
+    review({format:'OTH-REQUEST-1',chainId:chain,from:activeVault().address,nonce:Number(nonce),
       action:{type:'transfer',to:field('to').value.trim(),amount:Number(whole)*1e6+Number(fraction.padEnd(6,'0')),
         network:field('network').value.trim(),memo:field('memo').value}})
   })
 }
-function review(req) {
-  const exact=(obj,keys)=>obj && Object.getPrototypeOf(obj)===Object.prototype &&
-    Object.keys(obj).length===keys.length && keys.every(k=>Object.hasOwn(obj,k))
-  check(exact(req,['format','chainId','from','nonce','action']) && req.format==='OTH-REQUEST-1' &&
-    req.chainId===chain,'Expected an Orethium local transfer request.')
-  check(req.from===vault.address,'This request is for a different wallet.')
-  const {nonce,action:a}=req
-  check(Number.isSafeInteger(nonce)&&nonce>0,'Invalid next nonce.')
-  check((exact(a,['type','to','amount','network','memo']) || exact(a,['type','to','amount','network'])) &&
-    a.type==='transfer','Only a single OTH transfer is supported.')
-  check(validAddress(a.to)&&a.to!==vault.address,'Check the recipient address and letter case.')
-  check(typeof a.network==='string' && /^[a-f0-9]{64}$/.test(a.network),'Use the exact 64-character network ID.')
-  check(Number.isSafeInteger(a.amount)&&a.amount>0&&a.amount<=1e15,'Check the OTH amount.')
-  const memo=a.memo===undefined?'':a.memo
-  check(typeof memo==='string' && memo.length<=120 && (!memo||memo.trim().length>0) &&
-    !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u.test(memo),'Memo must contain up to 120 printable characters.')
-  const action={type:'transfer',to:a.to,amount:a.amount,memo,network:a.network}
+function review(req:unknown) {
+  const order=readHandoff(req,activeVault().address,validAddress,policy().tag===current)
+  const {nonce,action}=order
   const native=mobile && policy().tag===current
-  page('<div class="eyebrow">Review transfer</div><h1 id="transferAmount"></h1>'+
-    '<p>Check the recipient and network against a trusted local node. The wallet cannot verify balances offline.</p>'+
+  page('<div class="eyebrow">Review action</div><h1 id="transferAmount"></h1>'+
+    '<p>Check all fields and the network against a trusted local node. The wallet cannot verify balances offline.</p>'+
     '<form><div class="panel">'+btn('copyNet','Copy network ID',copyIcon,'text')+
     '</div>'+suiteBadge()+
     (native?'<p>Check the full details again in the device prompt. Enter your password there to approve both signatures.</p>':password('confirm','Confirm wallet password'))+
-    '<button type="submit" class="primary">'+(native?'Review on device':'Sign transfer')+'</button>'+btn('cancel','Cancel')+'</form>',request)
-  $('transferAmount').textContent=fmt(a.amount)+' OTH'
-  $('copyNet').before(line('From',vault.address),line('Recipient',a.to),line('Network ID',a.network))
-  $('copyNet').after(line('Next nonce',nonce),line('Public memo',memo||'No memo'))
-  $('copyNet').onclick=()=>copy($('copyNet'),a.network)
+    '<button type="submit" class="primary">'+(native?'Review on device':'Sign action')+'</button>'+btn('cancel','Cancel')+'</form>',request)
+  const details=[line('From',order.from),line('Network ID',action.network),line('Next nonce',nonce)]
+  let heading:string=action.type.replace(/([A-Z])/g,' $1')
+  if(action.type==='multiTransfer'){
+    const total=action.payments.reduce((sum,row)=>sum+row.amount,0)
+    heading=fmt(total)+' OTH · '+action.payments.length+' recipients'
+    action.payments.forEach(({amount,to},index)=>details.push(line('#'+(index+1)+' · '+fmt(amount)+' OTH',to)))
+  }
+  if('amount' in action){
+    const amount=action.type==='sendToken'?action.amount+' atomic units':fmt(action.amount)+' OTH'
+    heading=action.type==='transfer'?amount:heading+' · '+amount
+  }
+  if('symbol' in action)details.push(line('Issued token',action.symbol))
+  if('to' in action)details.push(line('Recipient',action.to))
+  if('validator' in action)details.push(line('Validator',action.validator))
+  if('spender' in action)details.push(line('Spender',action.spender),line('Allowance revision',action.expected))
+  if('id' in action)details.push(line('Transaction ID',action.id))
+  if('memo' in action)details.push(line('Public memo',action.memo||'No memo'))
+  $('transferAmount').textContent=heading
+  $('copyNet').before(...details)
+  $('copyNet').onclick=()=>copy($('copyNet'),action.network)
   $('cancel').onclick=()=>{cancelApproval();home()}
   form(async alive=>{
     if(native){
-      const text=await nativeTransfer({format:'OTH-REQUEST-1',chainId:chain,from:vault.address,nonce,action})
+      const text=await nativeTransfer(order)
       if(alive())output(false,text)
       return
     }
     const pass=field('confirm').value
     field('confirm').value=''
-    const wallet=await openVault(vault,pass)
+    const wallet=await openVault(activeVault(),pass)
     try {
       if (!alive()) return
       const tx=sign(wallet,nonce,action)
@@ -617,7 +629,7 @@ function review(req) {
     } finally { wallet.secretKey.fill(0) }
   })
 }
-function output(isBackup,text){
+function output(isBackup: boolean,text: string){
   page(head(isBackup?'Encrypted backup':'Signed transfer',isBackup?
     'Store the encrypted JSON and password separately. Anyone with both can sign as you.':
     'Awaiting submission. Copy this signed JSON to Handoff on your local node. Anyone holding it can submit this transfer.')+
@@ -650,7 +662,7 @@ async function boot() {
     }
   } catch(e) {
     if(token!==readSequence)return
-    storageError=e.message || 'Encrypted storage unavailable.'
+    storageError=(e instanceof Error ? e.message : String(e)) || 'Encrypted storage unavailable.'
   }
   if(token!==readSequence)return
   loading=false

@@ -25,16 +25,16 @@ public final class BindingCheck {
         return json.substring(start, json.indexOf('"', start));
     }
 
-    private static void handoff() throws java.io.IOException {
+    private static void handoff(String expectedPrefix) throws java.io.IOException {
         java.io.DataInputStream input = new java.io.DataInputStream(System.in);
         byte[] pass = new byte[32];
         try {
             input.readFully(pass);
             byte[] data = new byte[input.readUnsignedShort()];
-            if (data.length > 4096) throw new AssertionError("Oversized request");
+            if (data.length > 8192) throw new AssertionError("Oversized request");
             input.readFully(data);
             byte[] review = OthWallet.handoff(new byte[0], data);
-            if (!new String(review, 64, review.length - 64, StandardCharsets.UTF_8).startsWith("1.100001 OTH"))
+            if (expectedPrefix.isEmpty() || !new String(review, 64, review.length - 64, StandardCharsets.UTF_8).startsWith(expectedPrefix))
                 throw new AssertionError("Invalid review");
             byte[] payload = Arrays.copyOf(review, 64 + data.length);
             System.arraycopy(data, 0, payload, 64, data.length);
@@ -53,7 +53,7 @@ public final class BindingCheck {
     }
 
     public static void main(String[] args) throws java.io.IOException {
-        if (args.length == 1 && args[0].equals("--handoff")) { handoff(); return; }
+        if (args.length == 2 && args[0].equals("--handoff")) { handoff(args[1]); return; }
         SecureRandom random = new SecureRandom();
         byte[] seed = new byte[104];
         random.nextBytes(seed);

@@ -28,7 +28,7 @@ public static class BindingCheck
         return text.Substring(start, text.IndexOf('"', start) - start);
     }
 
-    private static void Handoff()
+    private static void Handoff(string expected)
     {
         using (var input = new System.IO.BinaryReader(Console.OpenStandardInput()))
         {
@@ -36,10 +36,10 @@ public static class BindingCheck
             try
             {
                 int count = (input.ReadByte() << 8) | input.ReadByte();
-                if (count > 4096) throw new InvalidOperationException("Oversized transfer");
+                if (count > 8192) throw new InvalidOperationException("Oversized transfer");
                 byte[] data = input.ReadBytes(count);
                 byte[] review = OthWallet.Handoff(new byte[0], data);
-                if (!Encoding.UTF8.GetString(review, 64, review.Length-64).StartsWith("1.100001 OTH", StringComparison.Ordinal))
+                if (expected.Length == 0 || !Encoding.UTF8.GetString(review, 64, review.Length-64).StartsWith(expected, StringComparison.Ordinal))
                     throw new InvalidOperationException("Invalid review");
                 byte[] pay = new byte[64 + data.Length];
                 Buffer.BlockCopy(review, 0, pay, 0, 64);
@@ -61,7 +61,7 @@ public static class BindingCheck
 
     public static void Main(string[] args)
     {
-        if (args.Length == 1 && args[0] == "--handoff") { Handoff(); return; }
+        if (args.Length == 2 && args[0] == "--handoff") { Handoff(args[1]); return; }
         byte[] seed = new byte[104];
         byte[] other = new byte[104];
         try

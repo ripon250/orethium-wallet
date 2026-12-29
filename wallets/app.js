@@ -1,7 +1,7 @@
 /// <reference path="./platform.d.ts" />
 import { createWallet, sign, qr, unlock, validAddress, importPrivateSeed, exportPrivateSeed, recoverPhrase, normalizePhrase, newRecoveryPhrase } from '../client/browser.js'
 import { parseEnvelope } from '../web/envelope.js'
-import { readRequest } from '../web/portable.js'
+import { readRequest, readHandoff } from '../web/portable.js'
 import lockIcon from 'lucide-static/icons/lock-keyhole.svg'
 import copyIcon from 'lucide-static/icons/copy.svg'
 import arrowIcon from 'lucide-static/icons/arrow-up-right.svg'
@@ -10,7 +10,7 @@ import backIcon from 'lucide-static/icons/arrow-left.svg'
 import keyIcon from 'lucide-static/icons/key-round.svg'
 import saveIcon from 'lucide-static/icons/download.svg'
 
-const $ = id => document.getElementById(id)
+const $ = (id) => document.getElementById(id)
 function field(id) {
   const element = $(id)
   if (!(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement)) {
@@ -37,8 +37,12 @@ const policies = new Map([
   ['OTH-LOCAL-2-3', {tag:3, label:'Hybrid 03', description:'ML-DSA-65 + SLH-DSA-SHA2-128s'}],
   ['OTH-LOCAL-1', {tag:undefined, label:'Legacy only', description:'Single ML-DSA-65 signature'}]
 ])
-const bytes = value => Uint8Array.from(atob(value), c => c.charCodeAt(0))
-const policy = () => policies.get(vault.format)
+const bytes = (value) => Uint8Array.from(atob(value), c => c.charCodeAt(0))
+function activeVault(){
+  if (!vault) throw Error('Wallet locked.')
+  return vault
+}
+const policy = () => policies.get(activeVault().format)
 function suiteBadge() {
   const {tag,label,description} = policy()
   return '<div class="suite'+(!tag?' legacy':'')+'"><b>'+label+'</b><span>'+description+'</span></div>' +
@@ -83,7 +87,7 @@ function line(name,value) {
   pair.append(label,detail)
   return pair
 }
-const fmt = n => String(Math.floor(n / 1e6)) + (n % 1e6 ? '.' + String(n % 1e6).padStart(6, '0').replace(/0+$/, '') : '')
+const fmt = (n) => String(Math.floor(n / 1e6)) + (n % 1e6 ? '.' + String(n % 1e6).padStart(6, '0').replace(/0+$/, '') : '')
 let vault, timer, epoch = 0, unlocked = false, busy = false, snapshot = null
 let loading=true, storageError='', readSequence=0, storageRecord=null
 const wrapped = () => !!android?.protectedVault?.()
@@ -120,7 +124,9 @@ async function nativeTransfer(order) {
     const tx=result?.txs?.[0]
     check(result?.format==='OTH-SIGNED-1' && result.chainId===chain && result.txs.length===1 &&
       tx?.from===order.from && tx.chainId===chain && tx.nonce===order.nonce &&
-      Object.keys(tx.action).length===5 && Object.keys(order.action).every(k=>order.action[k]===tx.action[k]),
+      Object.keys(tx).sort().join(',')==='action,chainId,from,id,nonce,publicKey,signature' &&
+      Object.keys(tx.action).length===Object.keys(order.action).length &&
+      JSON.stringify(readHandoff({...order,action:tx.action},order.from,validAddress,true))===JSON.stringify(order),
       'Device returned a different transfer.')
     parseEnvelope(bytes(tx.publicKey),'publicKey',current)
     parseEnvelope(bytes(tx.signature),'signature',current)
@@ -244,7 +250,7 @@ function form(fn) {
     // writer's own document. Check again before using a decrypted wallet.
     const alive=()=>token===epoch && target.isConnected && currentVault()
     try { if(alive())await fn(alive) }
-    catch(e){ if(alive()) fail(e.message || 'Operation failed.') }
+    catch(e){ if(alive()) fail((e instanceof Error ? e.message : String(e)) || 'Operation failed.') }
     finally {
       if(token===epoch)busy=false
       for(const field of fields)field.disabled=false
@@ -289,11 +295,11 @@ function landing() {
   page(hero+head('Welcome back','Unlock your local wallet to receive test OTH or sign a transfer.')+
     '<form>'+suiteBadge()+'<div class="key break" id="lockedAddress"></div>'+password('password','Wallet password')+
     '<button type="submit" class="primary">Unlock wallet</button></form>')
-  $('lockedAddress').textContent=vault.address
+  $('lockedAddress').textContent=activeVault().address
   form(async alive=>{
     const pass=field('password').value
     field('password').value=''
-    const wallet=await openVault(vault,pass)
+    const wallet=await openVault(activeVault(),pass)
     wallet.secretKey.fill(0)
     if(alive()) home()
   })
@@ -310,7 +316,7 @@ function protect() {
   form(async alive=>{
     const pass=field('password').value
     field('password').value=''
-    const wallet=await openVault(vault,pass)
+    const wallet=await openVault(activeVault(),pass)
     wallet.secretKey.fill(0)
     if(!alive())return
     const result=await biometric(true)
@@ -368,7 +374,7 @@ function showPrivate(){
   form(async alive=>{
     const pass=field('password').value
     field('password').value=''
-    const key=await exportPrivateSeed(vault,pass)
+    const key=await exportPrivateSeed(activeVault(),pass)
     if(!alive())return
     page(head('Private signing key','Never share this key. Close this screen as soon as you have recorded it.')+
       '<div class="stack" data-sensitive><textarea translate="no" readonly spellcheck="false" id="plain" rows="7" aria-label="Private signing key"></textarea>'+
@@ -383,12 +389,12 @@ function loadBalances(){
   attachFile()
   form(()=>{
     const report=parseJSON(field('json').value)
-    const amount=n=>Number.isSafeInteger(n)&&n>=0
-    const validHash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)
+    const amount=(n)=>Number.isSafeInteger(n)&&n>=0
+    const validHash=(v)=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)
     const seen=new Set()
-    check(report?.format==='OTH-BALANCES-1' && report.address===vault.address && validHash(report.network) &&
+    check(report?.format==='OTH-BALANCES-1' && report.address===activeVault().address && validHash(report.network) &&
       validHash(report.tip) && amount(report.height) && amount(report.available) && amount(report.staked) &&
-      Array.isArray(report.tokens) && report.tokens.every(t=>Array.isArray(t)&&t.length===2&&
+      Array.isArray(report.tokens) && report.tokens.every((t)=>Array.isArray(t)&&t.length===2&&
         typeof t[0]==='string' && /^[A-Z][A-Z0-9]{1,11}$/.test(t[0])&&t[0]!=='OTH'&&amount(t[1])&&
         !seen.has(t[0])&&seen.add(t[0])), 'Check the balance snapshot and address.')
     snapshot=report
@@ -434,7 +440,7 @@ function attachFile() {
       check(text.length<=field.maxLength,'JSON exceeds the 12,000 character limit.')
       field.value=text
       $('error').hidden=true
-    } catch(e) { if(field.isConnected)fail(e.message) }
+    } catch(e) { if(field.isConnected)fail((e instanceof Error ? e.message : String(e))) }
     finally {
       picker.value=''
       picker.disabled=field.readOnly=submit.disabled=false
@@ -492,10 +498,10 @@ function home() {
     balances()+btn('backup','Encrypted backup',keyIcon)+(policy().tag?btn('reveal','Export private key',lockIcon):'')+
     (android?.biometric?(wrapped()?'<div class="suite"><b>Biometric</b> Hardware lock active</div>':btn('protect','Device protection',lockIcon)):'')+
     '<small>Track live activity in Explorer. This device locks after two idle minutes.</small></div>')
-  $('address').textContent=vault.address
+  $('address').textContent=activeVault().address
   fillBalances()
   $('copy').setAttribute('aria-label','Copy address')
-  $('copy').onclick=()=>copy($('copy'),vault.address)
+  $('copy').onclick=()=>copy($('copy'),activeVault().address)
   $('receive').onclick=receive
   $('send').onclick=request
   $('backup').onclick=()=>{if(currentVault())output(true,JSON.stringify(vault))}
@@ -507,14 +513,14 @@ function receive() {
   page(head('Receive OTH','Share this public address exactly as shown. Letter case matters.')+
     '<img class="qr" id="qr" alt="Receiving address QR"><div class="panel key address" id="receivingAddress"></div>'+
     '<div class="stack">'+btn('copy','Copy address',copyIcon,'primary')+btn('invoice','Create payment request',qrIcon)+'</div>',home)
-  $('receivingAddress').textContent=vault.address
+  $('receivingAddress').textContent=activeVault().address
   $('invoice').onclick=invoice
   const image=$('qr')
   if(!(image instanceof HTMLImageElement))throw Error('Missing address QR')
-  qr(vault.address).then(src=>{if(image.isConnected)image.src=src}).catch(()=>{
+  qr(activeVault().address).then(src=>{if(image.isConnected)image.src=src}).catch(()=>{
     if(image.isConnected)fail('Use the displayed address. QR generation failed.')
   })
-  $('copy').onclick=()=>copy($('copy'),vault.address)
+  $('copy').onclick=()=>copy($('copy'),activeVault().address)
 }
 function invoice() {
   page(head('Request OTH','Create a public request for Connect. It expires in one hour. Confirm the network ID on your own node and use a fresh reference.')+
@@ -527,7 +533,7 @@ function invoice() {
     const raw=field('amount').value.trim()
     check(/^\d{1,10}(\.\d{1,6})?$/.test(raw),'Use up to six decimal places.')
     const [whole,fraction='']=raw.split('.')
-    const request={format:'OTH-PAY-1',to:vault.address,network:field('network').value.trim(),
+    const request={format:'OTH-PAY-1',to:activeVault().address,network:field('network').value.trim(),
       amount:Number(whole)*1e6+Number(fraction.padEnd(6,'0')),reference:field('reference').value.trim(),expiresAt:Date.now()+3600000}
     readRequest(request,request.network,validAddress)
     const text=JSON.stringify(request)
@@ -563,49 +569,51 @@ function manual() {
     check(/^\d{1,10}(\.\d{1,6})?$/.test(amount),'Use up to six decimal places.')
     check(/^[1-9][0-9]*$/.test(nonce),'Enter the next positive integer nonce.')
     const [whole,fraction='']=amount.split('.')
-    review({format:'OTH-REQUEST-1',chainId:chain,from:vault.address,nonce:Number(nonce),
+    review({format:'OTH-REQUEST-1',chainId:chain,from:activeVault().address,nonce:Number(nonce),
       action:{type:'transfer',to:field('to').value.trim(),amount:Number(whole)*1e6+Number(fraction.padEnd(6,'0')),
         network:field('network').value.trim(),memo:field('memo').value}})
   })
 }
 function review(req) {
-  const exact=(obj,keys)=>obj && Object.getPrototypeOf(obj)===Object.prototype &&
-    Object.keys(obj).length===keys.length && keys.every(k=>Object.hasOwn(obj,k))
-  check(exact(req,['format','chainId','from','nonce','action']) && req.format==='OTH-REQUEST-1' &&
-    req.chainId===chain,'Expected an Orethium local transfer request.')
-  check(req.from===vault.address,'This request is for a different wallet.')
-  const {nonce,action:a}=req
-  check(Number.isSafeInteger(nonce)&&nonce>0,'Invalid next nonce.')
-  check((exact(a,['type','to','amount','network','memo']) || exact(a,['type','to','amount','network'])) &&
-    a.type==='transfer','Only a single OTH transfer is supported.')
-  check(validAddress(a.to)&&a.to!==vault.address,'Check the recipient address and letter case.')
-  check(typeof a.network==='string' && /^[a-f0-9]{64}$/.test(a.network),'Use the exact 64-character network ID.')
-  check(Number.isSafeInteger(a.amount)&&a.amount>0&&a.amount<=1e15,'Check the OTH amount.')
-  const memo=a.memo===undefined?'':a.memo
-  check(typeof memo==='string' && memo.length<=120 && (!memo||memo.trim().length>0) &&
-    !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u.test(memo),'Memo must contain up to 120 printable characters.')
-  const action={type:'transfer',to:a.to,amount:a.amount,memo,network:a.network}
+  const order=readHandoff(req,activeVault().address,validAddress,policy().tag===current)
+  const {nonce,action}=order
   const native=mobile && policy().tag===current
-  page('<div class="eyebrow">Review transfer</div><h1 id="transferAmount"></h1>'+
-    '<p>Check the recipient and network against a trusted local node. The wallet cannot verify balances offline.</p>'+
+  page('<div class="eyebrow">Review action</div><h1 id="transferAmount"></h1>'+
+    '<p>Check all fields and the network against a trusted local node. The wallet cannot verify balances offline.</p>'+
     '<form><div class="panel">'+btn('copyNet','Copy network ID',copyIcon,'text')+
     '</div>'+suiteBadge()+
     (native?'<p>Check the full details again in the device prompt. Enter your password there to approve both signatures.</p>':password('confirm','Confirm wallet password'))+
-    '<button type="submit" class="primary">'+(native?'Review on device':'Sign transfer')+'</button>'+btn('cancel','Cancel')+'</form>',request)
-  $('transferAmount').textContent=fmt(a.amount)+' OTH'
-  $('copyNet').before(line('From',vault.address),line('Recipient',a.to),line('Network ID',a.network))
-  $('copyNet').after(line('Next nonce',nonce),line('Public memo',memo||'No memo'))
-  $('copyNet').onclick=()=>copy($('copyNet'),a.network)
+    '<button type="submit" class="primary">'+(native?'Review on device':'Sign action')+'</button>'+btn('cancel','Cancel')+'</form>',request)
+  const details=[line('From',order.from),line('Network ID',action.network),line('Next nonce',nonce)]
+  let heading=action.type.replace(/([A-Z])/g,' $1')
+  if(action.type==='multiTransfer'){
+    const total=action.payments.reduce((sum,row)=>sum+row.amount,0)
+    heading=fmt(total)+' OTH · '+action.payments.length+' recipients'
+    action.payments.forEach(({amount,to},index)=>details.push(line('#'+(index+1)+' · '+fmt(amount)+' OTH',to)))
+  }
+  if('amount' in action){
+    const amount=action.type==='sendToken'?action.amount+' atomic units':fmt(action.amount)+' OTH'
+    heading=action.type==='transfer'?amount:heading+' · '+amount
+  }
+  if('symbol' in action)details.push(line('Issued token',action.symbol))
+  if('to' in action)details.push(line('Recipient',action.to))
+  if('validator' in action)details.push(line('Validator',action.validator))
+  if('spender' in action)details.push(line('Spender',action.spender),line('Allowance revision',action.expected))
+  if('id' in action)details.push(line('Transaction ID',action.id))
+  if('memo' in action)details.push(line('Public memo',action.memo||'No memo'))
+  $('transferAmount').textContent=heading
+  $('copyNet').before(...details)
+  $('copyNet').onclick=()=>copy($('copyNet'),action.network)
   $('cancel').onclick=()=>{cancelApproval();home()}
   form(async alive=>{
     if(native){
-      const text=await nativeTransfer({format:'OTH-REQUEST-1',chainId:chain,from:vault.address,nonce,action})
+      const text=await nativeTransfer(order)
       if(alive())output(false,text)
       return
     }
     const pass=field('confirm').value
     field('confirm').value=''
-    const wallet=await openVault(vault,pass)
+    const wallet=await openVault(activeVault(),pass)
     try {
       if (!alive()) return
       const tx=sign(wallet,nonce,action)
@@ -650,7 +658,7 @@ async function boot() {
     }
   } catch(e) {
     if(token!==readSequence)return
-    storageError=e.message || 'Encrypted storage unavailable.'
+    storageError=(e instanceof Error ? e.message : String(e)) || 'Encrypted storage unavailable.'
   }
   if(token!==readSequence)return
   loading=false
