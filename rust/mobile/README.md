@@ -4,14 +4,14 @@ These separate Rust builds keep validator service dependencies out of the mobile
 
 ## Encrypted handoff API
 
-Build 19 extends `oth_handoff_v1`, `OthWallet.Handoff` for C#, and `OthWallet.handoff` for Java and Swift. The older unlocked-key API is unchanged.
+Build 20 supports 30 encrypted wallet actions through `oth_handoff_v1`, `OthWallet.Handoff` for C#, and `OthWallet.handoff` for Java and Swift. The older unlocked-key API is unchanged.
 
 1. Load the device’s own password-encrypted Suite 04 backup. Construct a JSON array containing exactly the encrypted backup and one `OTH-REQUEST-1` object. Limit the combined input to 8,192 UTF-8 bytes. Do not accept caller-selected key material in an embedded web view.
 2. Call with an empty password. Split the raw result after 64 bytes. Retain those bytes as a review token and display all remaining UTF-8 text in native controls. Verify the account, network, balance, spending policy, next nonce, memo, recipient and amount separately. An offline signer cannot check any remote state.
 3. On explicit approval prepend the token to the exact original bytes. Call with a fresh writable password buffer of 1 to 1,024 UTF-8 bytes. A changed request or token is rejected. PBKDF2-HMAC-SHA256 with 600,000 iterations and authenticated AES-256-GCM match the existing encrypted format. Rust checks the derived address and both signatures. The reply is an `OTH-SIGNED-1` submission document. No networking occurs in this API.
 4. Erase mutable password buffers regardless of the result. Managed UI frameworks can retain temporary copies. Never log passwords, decrypted keys or raw vault inputs. Clear the review and pending result when the session ends. Only the host can ensure that a person actually approved the displayed details.
 
-Compile the Java and C# binding checks, placing `BindingCheck.exe` beside the DLL and Java classes in a separate directory. On Windows, `node rust/mobile/tests/handoff.mjs PATH_TO_DLL_DIRECTORY PATH_TO_JAVA_CLASSES` generates fresh browser-encrypted accounts and exercises both native APIs. It exercises all twelve action types, including a 64-recipient payment, and checks label prefixes, the full returned action, changed review tokens, password erasure and each independently altered signature.
+Compile the Java and C# binding checks, placing `BindingCheck.exe` beside the DLL and Java classes in a separate directory. On Windows, `node rust/mobile/tests/handoff.mjs PATH_TO_DLL_DIRECTORY PATH_TO_JAVA_CLASSES` generates fresh browser-encrypted accounts and exercises both native APIs. It covers all 30 action types, including a 64-recipient payment, and checks label prefixes, the full returned action, changed review tokens, password erasure and each independently altered signature.
 
 ### Allowed encrypted orders
 
@@ -29,6 +29,20 @@ Every order has exactly `format` set to `OTH-REQUEST-1`, `chainId` set to `oreth
 | `transferNft` | Check the full issuance transaction `id` and `to`. This transfers ownership. |
 | `cancelPayment` | Check `id` against the pending multisignature payment you proposed. |
 | `cancelRotation`, `cancelRecovery` | No extra fields. Inspect the pending controller change on a trusted node before cancelling it. |
+| `createEscrow` | Check the beneficiary `to`, micro-OTH `amount`, first claim time `unlockAt` and refund time `expiresAt`. |
+| `claimEscrow`, `refundEscrow` | Match `id` to the creation transaction. Confirm the amount, beneficiary, refund address and current deadline. |
+| `claimStream`, `refundMilestone` | Match `id` to the funding transaction. Check the asset and current amount available to claim or refund. |
+| `cancelOrder` | Inspect the order referenced by `id`. Check the remaining reserved balance and any partial fills. |
+| `revoke`, `revokeSponsor` | Check the grant or sponsorship transaction `id` and confirm whose authority will end. |
+| `vote`, `voteChange` | Match `id` to the proposal. The boolean `yes` must be explicitly `true` for approval or `false` for opposition. Verify the ballot type and deadline. |
+| `shieldAdd`, `shieldRemove` | Confirm the full contact address `to`. Adding it schedules trust after 24 hours. |
+| `shieldSend` | Verify `to`, `amount` in micro-OTH and `delayMs` from 30,000 to 2,592,000,000 milliseconds. Execution reserves the funds. |
+| `shieldCancel` | Check the delayed payment `id` and its release deadline. |
+| `shieldVeto`, `shieldRetire` | Verify the recovery incident or standby nomination `id`. A veto blocks an incident. Retirement removes the standby authority. |
+| `revokeFile` | Verify the certificate `id`. Revocation leaves the original record on the ledger. |
+| `lockToken` | Check the issued-token `symbol`, `amount` in atomic units and `unlockAt`. Confirm decimals and maturity independently. |
+
+`unlockAt` and `expiresAt` use positive Unix milliseconds within the JavaScript safe-integer range. Escrow expiry must follow unlock by less than 365 days. The node also checks that unlock is in the future and that the entire term measured from creation fits within 365 days. Verify those times against the intended network before signing.
 
 Transaction IDs use 64 uppercase hexadecimal characters. Supplied amounts must be positive integers at most 1,000,000,000,000,000. The same cap applies to the sum of a batch. An omitted memo becomes an empty string. The encrypted signer has no access to balances, committee metadata, expiry times or live authorization. Review every row on a trusted display. Check the same network and simulate before submitting. A signature does not establish that execution will succeed.
 

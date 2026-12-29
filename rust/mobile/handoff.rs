@@ -220,6 +220,103 @@ mod tests {
     }
 
     #[test]
+    fn reference_orders_display_full_ids_and_bind_the_operation() {
+        let (mut request, password) = fixture();
+        let id = "F1".repeat(32);
+        let mut labels = std::collections::HashSet::new();
+        let mut tokens = std::collections::HashSet::new();
+        let mut old_token = None;
+        for op in [
+            "claimEscrow",
+            "refundEscrow",
+            "claimStream",
+            "refundMilestone",
+            "cancelOrder",
+            "revoke",
+            "revokeSponsor",
+            "shieldCancel",
+            "shieldVeto",
+            "shieldRetire",
+            "revokeFile",
+            "vote",
+            "voteChange",
+        ] {
+            let mut action = json!({"type":op,"id":id,"network":"b".repeat(64)});
+            if matches!(op, "vote" | "voteChange") {
+                action["yes"] = json!(op == "vote");
+            }
+            request[1]["action"] = action;
+            let bytes = serde_json::to_vec(&request).unwrap();
+            let review = execute(&[], &bytes).unwrap();
+            let (token, description) = review.split_at(TOKEN);
+            let text = std::str::from_utf8(description).unwrap();
+            assert!(text.contains(&format!("REFERENCE TRANSACTION\n{id}\n")));
+            assert!(labels.insert(text.lines().next().unwrap().to_owned()));
+            assert!(tokens.insert(token.to_vec()));
+            if op == "vote" {
+                assert!(text.starts_with("VOTE YES ON PROPOSAL\n"));
+            } else if op == "voteChange" {
+                assert!(text.starts_with("VOTE NO ON STAKE-WEIGHTED CHANGE\n"));
+            }
+            if let Some(previous) = old_token {
+                let stale = [previous, bytes].concat();
+                assert!(execute(password.as_bytes(), &stale).is_none());
+            }
+            old_token = Some(token.to_vec());
+            request[1]["action"]["id"] = json!(id.to_ascii_lowercase());
+            assert!(execute(&[], &serde_json::to_vec(&request).unwrap()).is_none());
+        }
+    }
+
+    #[test]
+    fn timed_and_contact_reviews_show_complete_authority_and_amounts() {
+        let (mut request, _) = fixture();
+        let to = request[1]["action"]["to"].clone();
+        let address = to.as_str().unwrap();
+        for (mut action, fields) in [
+            (
+                json!({"type":"shieldAdd","to":to}),
+                vec!["ADD SHIELD CONTACT", address],
+            ),
+            (
+                json!({"type":"shieldRemove","to":to}),
+                vec!["REMOVE SHIELD CONTACT", address],
+            ),
+            (
+                json!({"type":"shieldSend","amount":1,"to":to,"delayMs":30_000}),
+                vec!["0.000001 OTH", "30000 MS", address],
+            ),
+            (
+                json!({"type":"shieldSend","amount":123,"to":to,"delayMs":2_592_000_000u64}),
+                vec!["0.000123 OTH", "2592000000 MS", address],
+            ),
+            (
+                json!({"type":"createEscrow","to":to,"amount":1_000_001,"unlockAt":1_900_000_000_000u64,"expiresAt":1_931_535_999_999u64}),
+                vec![
+                    "1.000001 OTH",
+                    "1900000000000 UNIX MS",
+                    "1931535999999 UNIX MS",
+                    address,
+                ],
+            ),
+            (
+                json!({"type":"lockToken","amount":250,"symbol":"O2","unlockAt":1_900_000_000_000u64}),
+                vec!["O2", "250 ATOMIC UNITS", "1900000000000 UNIX MS"],
+            ),
+        ] {
+            action["network"] = json!("c".repeat(64));
+            request[1]["action"] = action;
+            let review = execute(&[], &serde_json::to_vec(&request).unwrap()).unwrap();
+            let text = std::str::from_utf8(&review[TOKEN..]).unwrap();
+            for field in fields {
+                assert!(text.contains(field));
+            }
+            request[1]["action"]["unexpected"] = json!(1);
+            assert!(execute(&[], &serde_json::to_vec(&request).unwrap()).is_none());
+        }
+    }
+
+    #[test]
     fn malformed_and_ambiguous_device_orders_fail_before_unlock() {
         let (mut request, _) = fixture();
         let to = request[1]["action"]["to"].clone();
@@ -249,6 +346,22 @@ mod tests {
             json!({"type":"cancelPayment","id":"a".repeat(64)}),
             json!({"type":"cancelRotation","newKey":to}),
             json!({"type":"cancelRecovery","owner":from}),
+            json!({"type":"shieldAdd","to":from}),
+            json!({"type":"shieldRemove","to":"OTH"}),
+            json!({"type":"shieldSend","to":to,"amount":1,"delayMs":29_999}),
+            json!({"type":"shieldSend","to":to,"amount":1,"delayMs":2_592_000_001u64}),
+            json!({"type":"shieldSend","to":to,"amount":0,"delayMs":30_000}),
+            json!({"type":"vote","id":id}),
+            json!({"type":"voteChange","id":id,"yes":"false"}),
+            json!({"type":"vote","id":id,"yes":1}),
+            json!({"type":"claimEscrow","id":id,"amount":1}),
+            json!({"type":"createEscrow","to":to,"amount":1,"unlockAt":1,"expiresAt":1}),
+            json!({"type":"createEscrow","to":to,"amount":1,"unlockAt":2,"expiresAt":1}),
+            json!({"type":"createEscrow","to":to,"amount":1,"unlockAt":1,"expiresAt":31_536_000_001u64}),
+            json!({"type":"createEscrow","to":to,"amount":1,"unlockAt":9_007_199_254_740_991u64,"expiresAt":9_007_199_254_740_992u64}),
+            json!({"type":"lockToken","amount":1,"symbol":"OTH","unlockAt":5}),
+            json!({"type":"lockToken","amount":1,"symbol":"O2","unlockAt":0}),
+            json!({"type":"lockToken","amount":1,"symbol":"O2","unlockAt":9_007_199_254_740_992u64}),
             json!({"type":"approveToken","spender":to,"amount":9}),
         ] {
             action["network"] = json!("a".repeat(64));

@@ -1,4 +1,4 @@
-# Orethium desktop · Windows x64 · 0.11.0 · Build 19
+# Orethium desktop · Windows x64 · 0.11.0 · Build 20
 
 These are separate local test applications. Extract the entire archive for each application to its own installation directory. Use a current WebView2 Runtime and .NET Framework 4.8. Start the application preview from the separate Orethium source archive with Start-Preview.cmd. Both desktop programs expect the trusted local node on port 19748. Close the app before changing servers. Use [Downloads](http://127.0.0.1:19748/downloads) in either app or a regular browser for other builds. Check the file digest before use.
 

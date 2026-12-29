@@ -31,7 +31,27 @@ const operations=/** @type {const} */ ([
   ['CANCEL YOUR PENDING MULTISIG PAYMENT', {type:'cancelPayment',id}],
   ['CANCEL PENDING KEY ROTATION', {type:'cancelRotation'}],
   ['CANCEL PENDING ACCOUNT RECOVERY', {type:'cancelRecovery'}],
+  ['CLAIM MATURED ESCROW', {type:'claimEscrow',id}],
+  ['REFUND EXPIRED ESCROW', {type:'refundEscrow',id}],
+  ['CLAIM VESTED STREAM BALANCE', {type:'claimStream',id}],
+  ['REFUND EXPIRED MILESTONE', {type:'refundMilestone',id}],
+  ['CANCEL LIMIT ORDER', {type:'cancelOrder',id}],
+  ['REVOKE AGENT GRANT', {type:'revoke',id}],
+  ['REVOKE FEE SPONSORSHIP', {type:'revokeSponsor',id}],
+  ['CANCEL DELAYED PAYMENT', {type:'shieldCancel',id}],
+  ['VETO EMERGENCY RECOVERY', {type:'shieldVeto',id}],
+  ['RETIRE STANDBY KEY', {type:'shieldRetire',id}],
+  ['REVOKE FILE CERTIFICATE', {type:'revokeFile',id}],
+
+  ['VOTE YES ON PROPOSAL', {type:'vote',id,yes:true}],
+  ['VOTE NO ON STAKE-WEIGHTED CHANGE', {type:'voteChange',id,yes:false}],
+  ['ADD SHIELD CONTACT', {type:'shieldAdd',to}],
+  ['REMOVE SHIELD CONTACT', {type:'shieldRemove',to}],
+  ['RESERVE 1.100001 OTH FOR DELAYED PAYMENT', {type:'shieldSend',to,amount:1_100_001,delayMs:30_000}],
+  ['CREATE ESCROW FOR 1 OTH', {type:'createEscrow',to,amount:1_000_000,unlockAt:1_900_000_000_000,expiresAt:1_900_000_010_000}],
+  ['LOCK ISSUED TOKEN  O2', {type:'lockToken',symbol:'O2',amount:100,unlockAt:1_900_000_000_000}],
 ]);
+assert.equal(new Set(operations.map(([,action])=>action.type)).size,30);
 const bindings=[
   [join(directory,'BindingCheck.exe')],
   ['java','-Xss4m','-Djava.library.path='+directory,'-cp',classes,'dev.orethium.wallet.BindingCheck'],

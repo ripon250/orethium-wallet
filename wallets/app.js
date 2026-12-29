@@ -1,7 +1,7 @@
 /// <reference path="./platform.d.ts" />
 import { createWallet, sign, qr, unlock, validAddress, importPrivateSeed, exportPrivateSeed, recoverPhrase, normalizePhrase, newRecoveryPhrase } from '../client/browser.js'
 import { parseEnvelope } from '../web/envelope.js'
-import { readRequest, readHandoff } from '../web/portable.js'
+import { readRequest, readHandoff, handoffDetails } from '../web/portable.js'
 import lockIcon from 'lucide-static/icons/lock-keyhole.svg'
 import copyIcon from 'lucide-static/icons/copy.svg'
 import arrowIcon from 'lucide-static/icons/arrow-up-right.svg'
@@ -98,7 +98,7 @@ function cancelApproval() {
   if (!approval) return
   const active=approval
   approval=null
-  active.reject(Error('Transfer approval canceled.'))
+  active.reject(Error('Action approval canceled.'))
   if (android) android.cancelTransfer(active.id)
   else if (ios) void ios.postMessage({op:'cancelTransfer'}).catch(()=>{})
 }
@@ -109,7 +109,7 @@ if (android) window.addEventListener('message', event=>{
   approval.resolve(event.data.slice(prefix.length))
 })
 async function nativeTransfer(order) {
-  check(!approval && !document.hidden,'Unlock the app to review this transfer.')
+  check(!approval && !document.hidden,'Unlock the app to review this action.')
   const id=++sequence
   try {
     const raw=await new Promise((resolve,reject)=>{
@@ -119,7 +119,7 @@ async function nativeTransfer(order) {
       else ios.postMessage({op:'reviewTransfer',text}).then(resolve,reject)
     })
     check(raw && typeof raw==='string' && new TextEncoder().encode(raw).length<=65536,
-      'Transfer canceled or rejected by the device.')
+      'Action canceled or rejected by the device.')
     const result=JSON.parse(raw)
     const tx=result?.txs?.[0]
     check(result?.format==='OTH-SIGNED-1' && result.chainId===chain && result.txs.length===1 &&
@@ -127,7 +127,7 @@ async function nativeTransfer(order) {
       Object.keys(tx).sort().join(',')==='action,chainId,from,id,nonce,publicKey,signature' &&
       Object.keys(tx.action).length===Object.keys(order.action).length &&
       JSON.stringify(readHandoff({...order,action:tx.action},order.from,validAddress,true))===JSON.stringify(order),
-      'Device returned a different transfer.')
+      'Device returned a different action.')
     parseEnvelope(bytes(tx.publicKey),'publicKey',current)
     parseEnvelope(bytes(tx.signature),'signature',current)
     return raw
@@ -279,7 +279,7 @@ function landing() {
     return
   }
   if (!vault) {
-    page(hero+head('Your offline wallet','Use two signatures for every new OTH transfer. Both keys stay on this device.')+
+    page(hero+head('Your offline wallet','Use two signatures for every new action. Both keys stay on this device.')+
       '<div class="stack">'+btn('create','Create wallet',keyIcon,'primary')+
       '<div class="row">'+btn('words','New phrase',keyIcon)+btn('recover','Restore words')+'</div>'+
       btn('restore','Restore Hybrid 04 backup')+btn('private','Import private key')+
@@ -292,7 +292,7 @@ function landing() {
     $('private').onclick=()=>recover(true)
     return
   }
-  page(hero+head('Welcome back','Unlock your local wallet to receive test OTH or sign a transfer.')+
+  page(hero+head('Welcome back','Unlock your local wallet to receive test OTH or sign an action.')+
     '<form>'+suiteBadge()+'<div class="key break" id="lockedAddress"></div>'+password('password','Wallet password')+
     '<button type="submit" class="primary">Unlock wallet</button></form>')
   $('lockedAddress').textContent=activeVault().address
@@ -492,7 +492,7 @@ function home() {
   unlocked=true
   page('<div class="hero"><div class="bar">My address'+btn('copy','',copyIcon,'round')+'</div>'+
     '<div id="address" class="address"></div>'+suiteBadge()+'</div>'+
-    '<div class="stack"><div class="row">'+btn('receive','Receive',qrIcon)+btn('send','Transfer',arrowIcon,'primary')+'</div>'+
+    '<div class="stack"><div class="row">'+btn('receive','Receive',qrIcon)+btn('send','Sign action',arrowIcon,'primary')+'</div>'+
     '<div class="panel"><div class="eyebrow">Offline signing</div><h2>From wallet to node</h2>'+
     '<p>Prepare a request on the local Handoff page. Review it here, then return the signed JSON to that page for submission.</p></div>'+
     balances()+btn('backup','Encrypted backup',keyIcon)+(policy().tag?btn('reveal','Export private key',lockIcon):'')+
@@ -550,7 +550,7 @@ function invoice() {
   })
 }
 function request() {
-  page(head('Transfer OTH','Paste an OTH-REQUEST-1 from Handoff. You will see the full transfer before signing.')+
+  page(head('Sign offline','Paste an OTH-REQUEST-1 from Handoff. Check the action and every field before signing.')+
     '<form>'+input('json','Unsigned request',5)+fileInput()+
     '<button type="submit" class="primary">Review request</button>'+btn('manual','Enter manually')+'</form>',home)
   attachFile()
@@ -584,7 +584,7 @@ function review(req) {
     '</div>'+suiteBadge()+
     (native?'<p>Check the full details again in the device prompt. Enter your password there to approve both signatures.</p>':password('confirm','Confirm wallet password'))+
     '<button type="submit" class="primary">'+(native?'Review on device':'Sign action')+'</button>'+btn('cancel','Cancel')+'</form>',request)
-  const details=[line('From',order.from),line('Network ID',action.network),line('Next nonce',nonce)]
+  const details=[line('From',order.from),line('Chain ID',order.chainId),line('Network ID',action.network),line('Next nonce',nonce)]
   let heading=action.type.replace(/([A-Z])/g,' $1')
   if(action.type==='multiTransfer'){
     const total=action.payments.reduce((sum,row)=>sum+row.amount,0)
@@ -592,15 +592,10 @@ function review(req) {
     action.payments.forEach(({amount,to},index)=>details.push(line('#'+(index+1)+' · '+fmt(amount)+' OTH',to)))
   }
   if('amount' in action){
-    const amount=action.type==='sendToken'?action.amount+' atomic units':fmt(action.amount)+' OTH'
+    const amount='symbol' in action?action.amount+' atomic units':fmt(action.amount)+' OTH'
     heading=action.type==='transfer'?amount:heading+' · '+amount
   }
-  if('symbol' in action)details.push(line('Issued token',action.symbol))
-  if('to' in action)details.push(line('Recipient',action.to))
-  if('validator' in action)details.push(line('Validator',action.validator))
-  if('spender' in action)details.push(line('Spender',action.spender),line('Allowance revision',action.expected))
-  if('id' in action)details.push(line('Transaction ID',action.id))
-  if('memo' in action)details.push(line('Public memo',action.memo||'No memo'))
+  for(const [name,value] of handoffDetails(action))details.push(line(name,value))
   $('transferAmount').textContent=heading
   $('copyNet').before(...details)
   $('copyNet').onclick=()=>copy($('copyNet'),action.network)
@@ -620,15 +615,15 @@ function review(req) {
       const {tag}=policy()
       if(tag) parseEnvelope(bytes(tx.signature),'signature',tag)
       const text=JSON.stringify({format:'OTH-SIGNED-1',chainId:chain,txs:[tx]})
-      check(new TextEncoder().encode(text).length<=65536,'Signed transfer exceeds the handoff limit.')
+      check(new TextEncoder().encode(text).length<=65536,'Signed action exceeds the handoff limit.')
       if(alive()) output(false,text)
     } finally { wallet.secretKey.fill(0) }
   })
 }
 function output(isBackup,text){
-  page(head(isBackup?'Encrypted backup':'Signed transfer',isBackup?
+  page(head(isBackup?'Encrypted backup':'Signed action',isBackup?
     'Store the encrypted JSON and password separately. Anyone with both can sign as you.':
-    'Awaiting submission. Copy this signed JSON to Handoff on your local node. Anyone holding it can submit this transfer.')+
+    'Awaiting submission. Copy this signed JSON to Handoff on your local node. Anyone holding it can submit this action.')+
     '<div class="stack">'+suiteBadge()+'<textarea id="export" rows="7" readonly spellcheck="false" aria-label="Export JSON"></textarea>'+
     btn('copy','Copy JSON',copyIcon,'primary')+(mobile?'':btn('save','Save JSON file',saveIcon))+
     btn('done','Done')+'</div>',home)
