@@ -4,14 +4,14 @@ These separate Rust builds keep validator service dependencies out of the mobile
 
 ## Encrypted handoff API
 
-Build 22 supports 30 encrypted wallet actions through `oth_handoff_v1`, `OthWallet.Handoff` for C#, and `OthWallet.handoff` for Java and Swift. The older unlocked-key API is unchanged.
+Build 23 supports 31 encrypted wallet actions through `oth_handoff_v1`, `OthWallet.Handoff` for C#, and `OthWallet.handoff` for Java and Swift. The older unlocked-key API is unchanged.
 
 1. Load the device’s own password-encrypted Suite 04 backup. Construct a JSON array containing exactly the encrypted backup and one `OTH-REQUEST-1` object. Limit the combined input to 8,192 UTF-8 bytes. Do not accept caller-selected key material in an embedded web view.
 2. Call with an empty password. Split the raw result after 64 bytes. Retain those bytes as a review token and display all remaining UTF-8 text in native controls. Verify the account, network, balance, spending policy, next nonce, memo, recipient and amount separately. An offline signer cannot check any remote state.
 3. On explicit approval prepend the token to the exact original bytes. Call with a fresh writable password buffer of 1 to 1,024 UTF-8 bytes. A changed request or token is rejected. PBKDF2-HMAC-SHA256 with 600,000 iterations and authenticated AES-256-GCM match the existing encrypted format. Rust checks the derived address and both signatures. The reply is an `OTH-SIGNED-1` submission document. No networking occurs in this API.
 4. Erase mutable password buffers regardless of the result. Managed UI frameworks can retain temporary copies. Never log passwords, decrypted keys or raw vault inputs. Clear the review and pending result when the session ends. Only the host can ensure that a person actually approved the displayed details.
 
-Compile the Java and C# binding checks, placing `BindingCheck.exe` beside the DLL and Java classes in a separate directory. On Windows, `node rust/mobile/tests/handoff.mjs PATH_TO_DLL_DIRECTORY PATH_TO_JAVA_CLASSES` generates fresh browser-encrypted accounts and exercises both native APIs. It covers all 30 action types, including a 64-recipient payment, and checks label prefixes, the full returned action, changed review tokens, password erasure and each independently altered signature.
+Compile the Java and C# binding checks, placing `BindingCheck.exe` beside the DLL and Java classes in a separate directory. On Windows, `node rust/mobile/tests/handoff.mjs PATH_TO_DLL_DIRECTORY PATH_TO_JAVA_CLASSES` generates fresh browser-encrypted accounts and exercises both native APIs. It covers all 31 action types, including a 64-recipient payment, and checks label prefixes, the full returned action, changed review tokens, password erasure and each independently altered signature.
 
 ### Allowed encrypted orders
 
@@ -123,3 +123,7 @@ Use the `.exe` suffix on Windows. Append `vulkan`, `dx12` or `metal` to force on
 Each command processes a single requested interval of 1 to 65,536 candidates, starting at the supplied unsigned 32-bit index. A null solution means the worker reported no match. A faulty accelerator can miss valid work. The CPU checks the first digest and independently verifies every reported solution, interval and target. For paired jobs the worker rechecks freshness before returning a candidate. `submitted` means the relay accepted it for wallet verification. Only the wallet can sign a claim. Check finality and the actual reward in the ledger.
 
 The optional `tests/gpu.mjs` rehearsal uses a fresh, isolated four-validator Devnet, disposable wallet and local GPU. It checks the genesis pin, proof, wallet signature, votes, reward credit and revocation. Run it only when choosing to use the GPU. It does not run on startup or during ordinary tests.
+
+## Mining approvals
+
+The mine action takes the network, a nonnegative epoch and a 32-bit unsigned solution. The review shows the claimant, nonce, epoch and solution. A signed claim still requires validator verification. It cannot redirect the reward. Review a pool distribution separately.

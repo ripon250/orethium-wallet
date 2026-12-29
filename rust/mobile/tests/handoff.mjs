@@ -21,6 +21,7 @@ const payments=Array.from({length:64},()=>({to:generateFastWallet().address,amou
 const operations=/** @type {const} */ ([
   ['1.100001 OTH', {type:'transfer',amount:1_100_001,to,memo:'Offline ✓'}],
   ['0.000064 OTH TOTAL', {type:'multiTransfer',payments,memo:'Maximum offline batch'}],
+  ['CLAIM MINING REWARD FOR THIS ACCOUNT', {type:'mine',epoch:0,solution:234567}],
   ['STAKE ', {type:'stake',validator:1,amount:123}],
   ['UNSTAKE ', {type:'unstake',validator:7,amount:123}],
   ['CLAIM ALL AVAILABLE STAKING REWARDS', {type:'claimRewards'}],
@@ -51,7 +52,7 @@ const operations=/** @type {const} */ ([
   ['CREATE ESCROW FOR 1 OTH', {type:'createEscrow',to,amount:1_000_000,unlockAt:1_900_000_000_000,expiresAt:1_900_000_010_000}],
   ['LOCK ISSUED TOKEN  O2', {type:'lockToken',symbol:'O2',amount:100,unlockAt:1_900_000_000_000}],
 ]);
-assert.equal(new Set(operations.map(([,action])=>action.type)).size,30);
+assert.equal(new Set(operations.map(([,action])=>action.type)).size,31);
 const bindings=[
   [join(directory,'BindingCheck.exe')],
   ['java','-Xss4m','-Djava.library.path='+directory,'-cp',classes,'dev.orethium.wallet.BindingCheck'],

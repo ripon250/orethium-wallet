@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Orethium • Offline wallet",
-  "version": "0.11.0.22",
-  "version_name": "0.11.0 · Build 22",
+  "version": "0.11.0.23",
+  "version_name": "0.11.0 · Build 23",
   "description": "Create a hybrid OTH test wallet. Sign transfers offline with ML-DSA-65 and SLH-DSA-SHA2-192f, or restore an older backup.",
   "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
   "action": {

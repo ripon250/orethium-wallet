@@ -10,8 +10,8 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Win32;
 
-[assembly: System.Reflection.AssemblyVersion("0.11.0.22")]
-[assembly: System.Reflection.AssemblyFileVersion("0.11.0.22")]
+[assembly: System.Reflection.AssemblyVersion("0.11.0.23")]
+[assembly: System.Reflection.AssemblyFileVersion("0.11.0.23")]
 [assembly: System.Reflection.AssemblyProduct("Orethium Local Devnet")]
 
 internal sealed class OrethiumApp : Form {
@@ -212,12 +212,25 @@ internal static class Package {
     internal static readonly Dictionary<string,byte[]> Files = new Dictionary<string,byte[]>(StringComparer.Ordinal);
 
     static void Verify(List<FileStream> libraries) {
+        // Developer overrides must not attach a debugger, redirect the profile
+        // or select another browser binary for the signing view.
+        foreach (string name in new [] {
+            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER",
+            "WEBVIEW2_USER_DATA_FOLDER", "WEBVIEW2_WAIT_FOR_SCRIPT_DEBUGGER",
+            "WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER"
+        }) {
+            if(!String.IsNullOrEmpty(Environment.GetEnvironmentVariable(name)))
+                throw new InvalidDataException();
+        }
         var required = new HashSet<string>(StringComparer.Ordinal) {
             "Microsoft.Web.WebView2.Core.dll","Microsoft.Web.WebView2.WinForms.dll","WebView2Loader.dll",
 #if WALLET
             "oth_wallet.dll",
 #endif
         };
+        foreach(string file in Directory.EnumerateFiles(AppDomain.CurrentDomain.BaseDirectory, "*.dll")) {
+            if(!required.Contains(Path.GetFileName(file)))throw new InvalidDataException();
+        }
         using(var pins=new StreamReader(typeof(Package).Assembly.GetManifestResourceStream("orethium.pins")))
         using(var sha=SHA256.Create()) {
             string row;
@@ -264,7 +277,7 @@ internal static class Package {
             try { Verify(libraries); }
             catch(Exception) {
                 Environment.ExitCode=5;
-                if(!test && !verifyOnly)MessageBox.Show("Incomplete or changed Orethium files. Verify your download and extract a fresh copy.","Orethium");
+                if(!test && !verifyOnly)MessageBox.Show("Check your Orethium files and remove WebView2 developer overrides before starting. Verify your download and extract a fresh copy.","Orethium");
                 return;
             }
             if(!verifyOnly)OrethiumApp.Run(test);

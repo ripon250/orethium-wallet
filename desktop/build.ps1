@@ -13,20 +13,28 @@ param(
     [Parameter(ParameterSetName='Build')][string]$SignTool,
     [Parameter(ParameterSetName='Build')][uri]$TimestampUrl)
 $ErrorActionPreference='Stop'
+function Confirm-MicrosoftSignature([string]$Path){
+    $proof=Get-AuthenticodeSignature -LiteralPath $Path
+    if($proof.Status -ne 'Valid' -or $proof.SignatureType -ne 'Authenticode' -or
+       $proof.SignerCertificate.GetNameInfo('SimpleName',$false) -cne 'Microsoft Corporation' -or
+       $proof.SignerCertificate.Subject -cnotmatch '(?:^|, )O=Microsoft Corporation(?:, |$)'){
+        throw 'Require an embedded Microsoft code signature'
+    }
+}
 # Read-only verification. No file from the package is executed or loaded.
 function Confirm-PackageBinary([string]$Path,[bool]$Vendor) {
     if([IO.Path]::GetExtension($Path) -ceq '.exe' -and
-        [Diagnostics.FileVersionInfo]::GetVersionInfo($Path).FileVersion -cne '0.11.0.22'){
+        [Diagnostics.FileVersionInfo]::GetVersionInfo($Path).FileVersion -cne '0.11.0.23'){
         throw 'Unexpected desktop build'
     }
-    $proof=Get-AuthenticodeSignature -LiteralPath $Path
     if($Vendor){
-        if($proof.Status -ne 'Valid' -or $proof.SignerCertificate.Subject -notmatch 'Microsoft Corporation'){
-            throw 'Untrusted WebView2 dependency'
-        }
-    } elseif($AllowUnsignedDeveloperBuild){
+        Confirm-MicrosoftSignature $Path
+        return
+    }
+    $proof=Get-AuthenticodeSignature -LiteralPath $Path
+    if($AllowUnsignedDeveloperBuild){
         if($proof.Status -ne 'NotSigned'){throw 'Expected an unsigned developer binary'}
-    } elseif($proof.Status -ne 'Valid' -or !$proof.TimeStamperCertificate -or
+    } elseif($proof.Status -ne 'Valid' -or $proof.SignatureType -ne 'Authenticode' -or !$proof.TimeStamperCertificate -or
         $proof.SignerCertificate.GetCertHashString('SHA256') -ne $PublisherCertificateSha256){
         throw 'Invalid publisher signature or missing timestamp'
     }
@@ -37,7 +45,8 @@ if($PSCmdlet.ParameterSetName -eq 'Verify'){
         throw 'Choose a pinned publisher or explicitly authorize unsigned developer binaries'
     }
     $package=Get-Item -LiteralPath $VerifyPackage
-    if($package.Name -cnotmatch '^Orethium-(Wallet|Miner)-0\.11\.0-Windows-x64\.zip$'){
+    if($package -isnot [IO.FileInfo] -or $package.Attributes -band [IO.FileAttributes]::ReparsePoint -or
+        $package.Name -cnotmatch '^Orethium-(Wallet|Miner)-0\.11\.0-Windows-x64\.zip$'){
         throw 'Use the original Windows package filename'
     }
     $product=$Matches[1]
@@ -68,6 +77,7 @@ if($PSCmdlet.ParameterSetName -eq 'Verify'){
             foreach($entry in $zip.Entries){
                 $bytes+=$entry.Length
                 if($entry.Length -gt 64MB -or $bytes -gt 160MB -or
+                    ($entry.ExternalAttributes -band 0x0400) -or (($entry.ExternalAttributes -shr 16) -band 0xF000) -eq 0xA000 -or
                     !$entry.FullName.StartsWith($prefix,[StringComparison]::Ordinal)){
                     throw 'Unexpected archive layout or size'
                 }
@@ -84,7 +94,7 @@ if($PSCmdlet.ParameterSetName -eq 'Verify'){
                 if($relative -cin $vendorFiles){Confirm-PackageBinary $path $true}
             }
             foreach($name in $expected){if(!$seen.Contains($name)){throw 'Missing required package entry'}}
-            [pscustomobject]@{Build=22;Product=$product;Entries=$seen.Count;Sha256=$PackageSha256;
+            [pscustomobject]@{Build=23;Product=$product;Entries=$seen.Count;Sha256=$PackageSha256;
                 PublisherVerified=![bool]$AllowUnsignedDeveloperBuild;MicrosoftDependenciesVerified=$true}
         }finally{$zip.Dispose()}
     }finally{$zipFile.Dispose()}
@@ -99,9 +109,8 @@ if(!$publish -and ($SignTool -or $TimestampUrl)){throw 'Supply a pinned publishe
 if($publish) {
     if(!$SignTool -or !$WalletSha256 -or !$WalletDll -or !$TimestampUrl -or
         $TimestampUrl.Scheme -ne 'https' -or $TimestampUrl.UserInfo){throw 'Require pinned wallet, Windows SDK signtool.exe and HTTPS timestamp service'}
-    $tool=Get-AuthenticodeSignature -LiteralPath $SignTool
-    if((Split-Path -Leaf $SignTool) -ine 'signtool.exe' -or $tool.Status -ne 'Valid' -or
-        $tool.SignerCertificate.Subject -notmatch 'Microsoft Corporation'){throw 'Require Microsoft-signed signtool.exe'}
+    if((Split-Path -Leaf $SignTool) -ine 'signtool.exe'){throw 'Require Microsoft-signed signtool.exe'}
+    Confirm-MicrosoftSignature $SignTool
     $SignTool=(Resolve-Path -LiteralPath $SignTool).Path
     $matchesPin=@(Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Where-Object {
         $_.HasPrivateKey -and $_.GetCertHashString('SHA256') -eq $PublisherCertificateSha256 -and $_.Verify()
@@ -115,7 +124,7 @@ function Protect-Binary([string]$Path) {
     & $SignTool sign /sha1 $publisher.Thumbprint /fd SHA256 /tr $TimestampUrl.AbsoluteUri /td SHA256 $Path
     if($LASTEXITCODE -ne 0){throw 'Publisher signing or timestamp failed'}
     $proof=Get-AuthenticodeSignature -LiteralPath $Path
-    if($proof.Status -ne 'Valid' -or !$proof.TimeStamperCertificate -or
+    if($proof.Status -ne 'Valid' -or $proof.SignatureType -ne 'Authenticode' -or !$proof.TimeStamperCertificate -or
         $proof.SignerCertificate.GetCertHashString('SHA256') -ne $PublisherCertificateSha256){
         throw 'Invalid publisher signature or missing timestamp'
     }
@@ -123,13 +132,23 @@ function Protect-Binary([string]$Path) {
 New-Item -ItemType Directory -Path $Destination | Out-Null
 $folder=(Resolve-Path -LiteralPath $Destination).Path
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-[System.IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $NugetZip).Path,(Join-Path $folder 'sdk'))
+$sdkArchive=[IO.File]::OpenRead((Resolve-Path -LiteralPath $NugetZip).Path)
+try {
+    # Pin and extract from the same read-locked bytes.
+    if((Get-FileHash -InputStream $sdkArchive -Algorithm SHA256).Hash -cne 'A570CB0767DB31C525040C4F889AA32CEDBD71FF92D5FC2E0E98B85F9530D44B'){
+        throw 'Require Microsoft.Web.WebView2 1.0.4443.33 package'
+    }
+    $sdkArchive.Position=0
+    $archive=[IO.Compression.ZipArchive]::new($sdkArchive,[IO.Compression.ZipArchiveMode]::Read,$true)
+    try{
+        [IO.Compression.ZipFileExtensions]::ExtractToDirectory($archive,(Join-Path $folder 'sdk'))
+    } finally { $archive.Dispose() }
+} finally { $sdkArchive.Dispose() }
 $bin=Join-Path $folder 'Orethium'
 New-Item -ItemType Directory -Path $bin | Out-Null
 foreach($file in 'lib/net462/Microsoft.Web.WebView2.Core.dll','lib/net462/Microsoft.Web.WebView2.WinForms.dll','runtimes/win-x64/native/WebView2Loader.dll'){
     $src=Join-Path "$folder/sdk" $file
-    $signature=Get-AuthenticodeSignature -LiteralPath $src
-    if($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation'){throw 'Require Microsoft-signed WebView2 libraries'}
+    Confirm-MicrosoftSignature $src
     Copy-Item -LiteralPath $src -Destination $bin
 }
 foreach($file in 'LICENSE.txt','NOTICE.txt'){Copy-Item -LiteralPath "$folder/sdk/$file" -Destination "$bin/WebView2-$file"}
@@ -167,5 +186,14 @@ foreach ($product in 'Wallet','Miner') {
     & $compiler "/resource:$manifest,orethium.pins" /nologo /target:winexe /optimize+ /platform:x64 "/define:$($product.ToUpperInvariant())" "/win32icon:$folder/oth.ico" "/out:$program" "/reference:$bin/Microsoft.Web.WebView2.Core.dll" "/reference:$bin/Microsoft.Web.WebView2.WinForms.dll" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.dll /reference:System.Core.dll "$PSScriptRoot\Orethium.cs" "$PSScriptRoot\TransferDialog.cs" "$source\rust\mobile\OthWallet.cs"
     if($LASTEXITCODE -ne 0){throw 'Desktop compile failed'}
     Protect-Binary $program
-    Write-Output "Built $program"
+    # The intermediate directory contains both executables. A runnable package
+    # contains one application and only the dependencies pinned by that application.
+    $appFolder=Join-Path $folder "Orethium-$product"
+    New-Item -ItemType Directory -Path $appFolder | Out-Null
+    foreach($entry in (Get-ChildItem -LiteralPath $bin -Force)){
+        if($entry.Extension -ieq '.exe' -and $entry.Name -cne "Orethium-$product.exe"){continue}
+        if($entry.Name -ceq 'oth_wallet.dll' -and $product -eq 'Miner'){continue}
+        Copy-Item -LiteralPath $entry.FullName -Destination $appFolder -Recurse
+    }
+    Write-Output "Built $appFolder/Orethium-$product.exe"
 }
