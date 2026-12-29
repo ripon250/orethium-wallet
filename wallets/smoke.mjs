@@ -17,7 +17,7 @@ import {readRequest} from '../web/portable.js'
 const jsQR = typeof qrModule === 'function' ? qrModule : qrModule.default
 /** @param {unknown} value @returns {asserts value is import('../sdk/index.mjs').Address} */
 function assertAddress(value) { assert(validAddress(value)) }
-const raw = value=>Buffer.from(value,'base64')
+const raw = (value)=>Buffer.from(value,'base64')
 const temp=mkdtempDisposableSync(join(tmpdir(),'oth-wallet-test-'))
 const folder=fileURLToPath(new URL('./extension',import.meta.url)).replace(/[\\/]$/,'')
 let server, context
@@ -44,11 +44,11 @@ try {
   p.setDefaultTimeout(20000)
   p.on('pageerror',e=>noErrors.push(e.message))
   p.on('request',r=>{if(/^https?:/.test(r.url()))noErrors.push('Unexpected external request')})
-  const click=id=>p.locator('#'+id).click()
+  const click=(id)=>p.locator('#'+id).click()
   const write=(id,value)=>p.locator('#'+id).fill(value)
   const submit=()=>p.locator('button[type=submit]').click()
   const addr=()=>p.locator('#address').textContent()
-  const shot=async name=>{
+  const shot=async (name)=>{
     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Horizontal overflow on '+name)
     if(process.env.OTH_SHOTS){
       mkdirSync(process.env.OTH_SHOTS,{recursive:true})

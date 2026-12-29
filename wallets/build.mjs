@@ -5,7 +5,7 @@ import { chromium } from 'playwright-core'
 import { readFile, copyFile, mkdir } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname } from 'node:path'
-const path = name => fileURLToPath(new URL(name,import.meta.url))
+const path = (name) => fileURLToPath(new URL(name,import.meta.url))
 await mkdir(path('extension/ui'), {recursive:true})
 await build({
   plugins:[qrBundle],entryPoints:[path('app.js')],bundle:true,format:'iife',platform:'browser',

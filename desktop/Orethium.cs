@@ -1,6 +1,8 @@
 // Windows x64, .NET Framework 4.8 + WebView2. Native handoff runs separately from WebView2.
 using System;
 using System.IO;
+using System.Collections.Generic;
+using System.Security.Cryptography;
 using System.Drawing;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
@@ -8,8 +10,8 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Win32;
 
-[assembly: System.Reflection.AssemblyVersion("0.11.0.20")]
-[assembly: System.Reflection.AssemblyFileVersion("0.11.0.20")]
+[assembly: System.Reflection.AssemblyVersion("0.11.0.21")]
+[assembly: System.Reflection.AssemblyFileVersion("0.11.0.21")]
 [assembly: System.Reflection.AssemblyProduct("Orethium Local Devnet")]
 
 internal sealed class OrethiumApp : Form {
@@ -160,13 +162,13 @@ internal sealed class OrethiumApp : Form {
                             if(!path.StartsWith("/api/",StringComparison.Ordinal))path="/index.html";
                         }
                         if(Regex.IsMatch(path,@"^/(?:assets/|fonts/)?[a-zA-Z0-9_-]+\.(?:css|js|png|svg|woff2|html)$")) {
-                            string filename=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"web",path.Substring(1));
-                            if(File.Exists(filename)) {
+                            byte[] content;
+                            if(Package.Files.TryGetValue(path,out content)) {
                                 var type=Path.GetExtension(path);
                                 string mime=type==".js"?"text/javascript":type==".css"?"text/css":type==".png"?"image/png":
                                     type==".svg"?"image/svg+xml":type==".woff2"?"font/woff2":"text/html";
                                 const string csp="default-src 'self'; connect-src 'self' ws://127.0.0.1:19748; img-src 'self' blob: data:; media-src 'self' blob:; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'self'";
-                                e.Response=env.CreateWebResourceResponse(new MemoryStream(File.ReadAllBytes(filename)),200,"OK",
+                                e.Response=env.CreateWebResourceResponse(new MemoryStream(content,false),200,"OK",
                                     "Content-Type: "+mime+"\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: "+csp);
                                 return;
                             }
@@ -195,11 +197,78 @@ internal sealed class OrethiumApp : Form {
             }
         };
     }
-    [STAThread] static void Main(string[] args) {
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    internal static void Run(bool test) {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        bool test=args.Length==1&&args[0]=="--self-test";
         if(test) Environment.ExitCode=1;
         using(var app=new OrethiumApp(test)) Application.Run(app);
+    }
+}
+
+// Check dependencies before the WebView or signing dialog is constructed.
+// This assumes the executable itself came from a trusted source.
+internal static class Package {
+    internal static readonly Dictionary<string,byte[]> Files = new Dictionary<string,byte[]>(StringComparer.Ordinal);
+
+    static void Verify(List<FileStream> libraries) {
+        var required = new HashSet<string>(StringComparer.Ordinal) {
+            "Microsoft.Web.WebView2.Core.dll","Microsoft.Web.WebView2.WinForms.dll","WebView2Loader.dll",
+#if WALLET
+            "oth_wallet.dll",
+#endif
+        };
+        using(var pins=new StreamReader(typeof(Package).Assembly.GetManifestResourceStream("orethium.pins")))
+        using(var sha=SHA256.Create()) {
+            string row;
+            while((row=pins.ReadLine())!=null) {
+                if(row.Length<=65 || row[64]!=' ')throw new InvalidDataException();
+                string path=row.Substring(65);
+                bool asset=path.StartsWith("web/",StringComparison.Ordinal);
+                if(!asset && !required.Remove(path))throw new InvalidDataException();
+                string file=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,path);
+                if((File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0) throw new InvalidDataException();
+                var input=File.Open(file,FileMode.Open,FileAccess.Read,FileShare.Read);
+                try {
+                    if(input.Length>64*1024*1024)throw new InvalidDataException();
+                    byte[] digest;
+                    if(asset) {
+                        // Serve only the exact bytes checked here, including after a disk change.
+                        byte[] bytes=new byte[(int)input.Length];
+                        int n=0;
+                        while(n<bytes.Length) {
+                            int count=input.Read(bytes,n,bytes.Length-n);
+                            if(count==0)throw new EndOfStreamException();
+                            n+=count;
+                        }
+                        digest=sha.ComputeHash(bytes);
+                        Files.Add(path.Substring(3),bytes);
+                    } else {
+                        digest=sha.ComputeHash(input);
+                        libraries.Add(input);
+                        input=null;
+                    }
+                    if(BitConverter.ToString(digest).Replace("-","")!=row.Substring(0,64))
+                        throw new InvalidDataException();
+                } finally {if(input!=null)input.Dispose();}
+            }
+        }
+        if(required.Count!=0 || !Files.ContainsKey("/index.html"))throw new InvalidDataException();
+    }
+
+    [STAThread] static void Main(string[] args) {
+        bool test=args.Length==1 && args[0]=="--self-test";
+        var libraries=new List<FileStream>();
+        try {
+            try { Verify(libraries); }
+            catch(Exception) {
+                Environment.ExitCode=5;
+                if(!test)MessageBox.Show("Incomplete or changed Orethium files. Verify your download and extract a fresh copy.","Orethium");
+                return;
+            }
+            OrethiumApp.Run(test);
+        } finally {
+            foreach(var stream in libraries)stream.Dispose();
+        }
     }
 }
