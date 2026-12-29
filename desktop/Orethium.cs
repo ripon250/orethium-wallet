@@ -10,8 +10,8 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Win32;
 
-[assembly: System.Reflection.AssemblyVersion("0.11.0.21")]
-[assembly: System.Reflection.AssemblyFileVersion("0.11.0.21")]
+[assembly: System.Reflection.AssemblyVersion("0.11.0.22")]
+[assembly: System.Reflection.AssemblyFileVersion("0.11.0.22")]
 [assembly: System.Reflection.AssemblyProduct("Orethium Local Devnet")]
 
 internal sealed class OrethiumApp : Form {
@@ -257,16 +257,17 @@ internal static class Package {
     }
 
     [STAThread] static void Main(string[] args) {
+        bool verifyOnly=args.Length==1 && args[0]=="--verify-package";
         bool test=args.Length==1 && args[0]=="--self-test";
         var libraries=new List<FileStream>();
         try {
             try { Verify(libraries); }
             catch(Exception) {
                 Environment.ExitCode=5;
-                if(!test)MessageBox.Show("Incomplete or changed Orethium files. Verify your download and extract a fresh copy.","Orethium");
+                if(!test && !verifyOnly)MessageBox.Show("Incomplete or changed Orethium files. Verify your download and extract a fresh copy.","Orethium");
                 return;
             }
-            OrethiumApp.Run(test);
+            if(!verifyOnly)OrethiumApp.Run(test);
         } finally {
             foreach(var stream in libraries)stream.Dispose();
         }

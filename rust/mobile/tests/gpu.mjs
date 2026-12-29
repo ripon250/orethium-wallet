@@ -24,6 +24,7 @@ try {
   });
   const rpc = new Orethium(server.url);
   const {network, genesis, validatorSuite} = await rpc.status();
+  assert(genesis);
   assert.equal(validatorSuite, 4);
   const owner = generateEnvelopeWallet(4);
   await rpc.faucet(owner.address);
@@ -50,6 +51,7 @@ try {
   assert.equal((await rpc.account(owner.address)).nonce, 0);
   const {job, solution} = await rpc.request('mining/session', {op:'poll',id,claims:0,earned:0});
   assert.equal(solution, hit.solution);
+  assert(job);
   assert.equal(job.from, owner.address);
   assert.equal(job.network, network);
   assert(validProof(miningChallenge(network, owner.address, job.nonce, job.epoch), solution, job.networkBits ?? 18));

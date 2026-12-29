@@ -1,4 +1,4 @@
-/// <reference path="./platform.d.ts" />
+import {fixtureValue} from '../tools/fixture.mjs';
 // A fresh temporary Chromium profile and a separate local network are used on every run.
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
@@ -39,6 +39,7 @@ try {
   await manager.goto('chrome://extensions/')
   const item=manager.locator('extensions-item').filter({hasText:'Orethium'}).first()
   const id=await item.getAttribute('id',{timeout:4500})
+  assert(id)
   assert.match(id,/^[a-p]{32}$/)
   const p=await context.newPage()
   p.setDefaultTimeout(20000)
@@ -80,13 +81,14 @@ try {
   await click('manual')
   const storageKey='orethium/offline/v1'
   const encrypted=await peer.evaluate(key=>localStorage.getItem(key),storageKey)
+  assert(encrypted)
   await peer.evaluate(key=>localStorage.removeItem(key),storageKey)
   await p.locator('#create').waitFor({timeout:2500})
   assert.equal(await p.locator('#nonce').count(),0)
   await peer.evaluate(key=>localStorage.setItem(key,'false'),storageKey)
   await p.locator('#error').waitFor({timeout:2500})
   assert.equal(await p.locator('#create,#password').count(),0)
-  await p.evaluate(()=>window.othLock())
+  await p.evaluate(()=>{if(!window.othLock)throw Error('Missing wallet lock');window.othLock()})
   assert.equal(await p.locator('#create,#password').count(),0)
   assert.equal(await p.evaluate(key=>localStorage.getItem(key),storageKey),'false')
   await peer.evaluate(([key,text])=>localStorage.setItem(key,text),[storageKey,encrypted])
@@ -98,7 +100,7 @@ try {
   assert.equal(await addr(),from)
   await click('receive')
   const src=await p.locator('img#qr[src]').getAttribute('src')
-  const png=PNG.sync.read(Buffer.from(src.split(',')[1],'base64'))
+  const png=PNG.sync.read(Buffer.from(fixtureValue(src).split(',')[1],'base64'))
   assert.equal(jsQR(new Uint8ClampedArray(png.data),png.width,png.height)?.data,from)
   await shot('qr')
   await click('invoice')
@@ -149,7 +151,7 @@ try {
     await builder.locator('[name="'+name+'"]').fill(value)
   }
   await builder.locator('button[type=submit],button:not([type])').first().click()
-  const req=JSON.parse(await manager.locator('dialog .example code').textContent())
+  const req=JSON.parse(fixtureValue(await manager.locator('dialog .example code').textContent()))
   assert.deepEqual(req,{format:'OTH-REQUEST-1',chainId,nonce:1,from,action})
   await manager.keyboard.press('Escape')
   await p.bringToFront()
@@ -159,7 +161,7 @@ try {
   }
   await click('send')
   await write('json',JSON.stringify(req))
-  const upload=buffer=>p.locator('#file').setInputFiles({name:'request.json',mimeType:'application/json',buffer})
+  const upload=(buffer)=>p.locator('#file').setInputFiles({name:'request.json',mimeType:'application/json',buffer})
   await upload(Buffer.alloc(16001,32))
   await p.locator('#error').waitFor()
   assert.equal(await p.locator('#json').inputValue(),'','An invalid replacement must clear the previous transfer')
@@ -243,7 +245,7 @@ try {
   await p.locator('#restore').waitFor()
   await shot('mobile')
   await click('restore')
-  const invalid=async value=>{
+  const invalid=async (value)=>{
     await write('json',JSON.stringify(value))
     await write('password',pass)
     await submit()
@@ -337,6 +339,7 @@ try {
       load:()=>wrapped?'':sealed, protectedVault:()=>wrapped, canProtect:()=>true,
       biometric(id,enroll){
         if(enroll)wrapped=true
+        if(!window.othVaultResult)throw Error('Missing biometric callback')
         window.othVaultResult(id,enroll?'protected':accepted?sealed:'')
         accepted=true
         if(enroll)accepted=false

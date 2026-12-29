@@ -1,11 +1,11 @@
-# Orethium desktop · Windows x64 · 0.11.0 · Build 21
+# Orethium desktop · Windows x64 · 0.11.0 · Build 22
 
 These are separate local test applications. Extract the entire archive for each application to its own installation directory. Use a current WebView2 Runtime and .NET Framework 4.8. Start the application preview from the separate Orethium source archive with Start-Preview.cmd. Both desktop programs expect the trusted local node on port 19748. Close the app before changing servers. Use [Downloads](http://127.0.0.1:19748/downloads) in either app or a regular browser for other builds. Check the file digest before use.
 
 - Open **Orethium-Wallet.exe** to create or import a test account, check holdings and send transactions.
 - Open **Orethium-Miner.exe**, unlock a disposable wallet in its own profile and check the full mixed-case reward address. Choose CPU or WebGPU, review power settings and press **Start**. The worker repeats eligible searches and the wallet signs claims automatically. It waits when no reward is available. Check the receipt and credited amount in Explorer. If a receipt cannot be confirmed, the session stops. Reconcile the original transaction before starting again.
 - Keep the window visible and supervise your hardware. Mining uses power and can heat the device. **Stop**, hiding the view, leaving Mining or explicitly locking the wallet ends the session. Ten minutes of inactivity locks spending while the authorized foreground worker can continue. Always stop work before stepping away.
-- For [phone pairing](https://github.com/ripon250/orethium/blob/v0.11.0-dev.21/LOCAL-NETWORK.md#pair-a-test-device), keep the signing view open. For a shared pool use the separate [foreground worker and operator](https://github.com/ripon250/orethium/blob/v0.11.0-dev.21/pool/README.md#automatic-settlement) from the source package.
+- For [phone pairing](https://github.com/ripon250/orethium/blob/v0.11.0-dev.22/LOCAL-NETWORK.md#pair-a-test-device), keep the signing view open. For a shared pool use the separate [foreground worker and operator](https://github.com/ripon250/orethium/blob/v0.11.0-dev.22/pool/README.md#automatic-settlement) from the source package.
 - Each app keeps a separate WebView2 profile under LocalAppData/Orethium/Devnet. A wallet in another profile requires its encrypted backup and password. Keep copies before clearing storage. No recovery service exists.
 - The apps use packaged web assets and block navigation outside their local origin. They rely on the local node, system account and WebView2. Never run an untrusted node, import a production key or use real assets. These prototypes have no publisher signature or independent audit.
 - Clicking Network JSON, OpenAPI JSON, a signed block or transaction JSON link, or Export snapshot opens that exact loopback URL in your default browser. The embedded view stays on its current page. Local build and offline miner downloads accept binary attachments only.
@@ -42,3 +42,21 @@ Development builds remain unsigned. For a publisher build, supply all four addit
 - Use `-SignTool` with a trusted Windows SDK signtool.exe path and `-TimestampUrl` with your approved HTTPS timestamp service.
 
 The build signs the DLL before computing the package hashes, then signs each executable. Every signature must validate with the pinned publisher and include a timestamp. Discard the entire output on any error. This process is separate from transaction signatures. The development downloads have no publisher identity.
+
+## Verify a Windows download before launch
+
+Verify the complete ZIP against the digest from the signed download catalog. Keep the published filename. After verifying the catalog, extract into a fresh private folder. From a trusted Build 22 source tree set `$zipPath` to the archive path, `$appFolder` to the extracted directory containing the EXE and `$catalogDigest` to the independent digest. A digest computed from the same download cannot establish provenance. For a publisher-signed release also obtain its certificate pin independently.
+
+~~~powershell
+./desktop/build.ps1 -VerifyPackage $zipPath -ExtractedDirectory $appFolder -PackageSha256 $catalogDigest -PublisherCertificateSha256 $publisherPin
+~~~
+
+For the current unsigned development builds use the explicit test option instead.
+
+~~~powershell
+./desktop/build.ps1 -VerifyPackage $zipPath -ExtractedDirectory $appFolder -PackageSha256 $catalogDigest -AllowUnsignedDeveloperBuild
+~~~
+
+The verifier checks the ZIP digest, extracted file hashes, executable version, WebView2 signatures and expected signature policy for every Orethium binary. It runs no code from the ZIP. An unsigned developer check reports `PublisherVerified` as false.
+
+After verification, run the extracted program with `--verify-package` to check its embedded file hashes without opening the wallet, miner, node or WebView. Exit code 0 means the checked files match. Exit code 5 means the package is incomplete or changed. This check assumes a trusted executable and cannot establish its publisher.

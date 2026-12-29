@@ -1,9 +1,95 @@
 # Run on x64 Windows from PowerShell. Supply a fresh output directory and an official NuGet archive.
-param([Parameter(Mandatory)][string]$NugetZip,[Parameter(Mandatory)][string]$Destination,[string]$WalletDll,
+[CmdletBinding(DefaultParameterSetName='Build')]
+param(
+    [Parameter(ParameterSetName='Build',Mandatory)][string]$NugetZip,
+    [Parameter(ParameterSetName='Build',Mandatory)][string]$Destination,
+    [Parameter(ParameterSetName='Build')][string]$WalletDll,
+    [Parameter(ParameterSetName='Verify',Mandatory)][string]$VerifyPackage,
+    [Parameter(ParameterSetName='Verify',Mandatory)][string]$ExtractedDirectory,
+    [Parameter(ParameterSetName='Verify',Mandatory)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$PackageSha256,
+    [Parameter(ParameterSetName='Verify')][switch]$AllowUnsignedDeveloperBuild,
     [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$PublisherCertificateSha256,
-    [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$WalletSha256,
-    [string]$SignTool,[uri]$TimestampUrl)
+    [Parameter(ParameterSetName='Build')][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$WalletSha256,
+    [Parameter(ParameterSetName='Build')][string]$SignTool,
+    [Parameter(ParameterSetName='Build')][uri]$TimestampUrl)
 $ErrorActionPreference='Stop'
+# Read-only verification. No file from the package is executed or loaded.
+function Confirm-PackageBinary([string]$Path,[bool]$Vendor) {
+    if([IO.Path]::GetExtension($Path) -ceq '.exe' -and
+        [Diagnostics.FileVersionInfo]::GetVersionInfo($Path).FileVersion -cne '0.11.0.22'){
+        throw 'Unexpected desktop build'
+    }
+    $proof=Get-AuthenticodeSignature -LiteralPath $Path
+    if($Vendor){
+        if($proof.Status -ne 'Valid' -or $proof.SignerCertificate.Subject -notmatch 'Microsoft Corporation'){
+            throw 'Untrusted WebView2 dependency'
+        }
+    } elseif($AllowUnsignedDeveloperBuild){
+        if($proof.Status -ne 'NotSigned'){throw 'Expected an unsigned developer binary'}
+    } elseif($proof.Status -ne 'Valid' -or !$proof.TimeStamperCertificate -or
+        $proof.SignerCertificate.GetCertHashString('SHA256') -ne $PublisherCertificateSha256){
+        throw 'Invalid publisher signature or missing timestamp'
+    }
+}
+
+if($PSCmdlet.ParameterSetName -eq 'Verify'){
+    if([bool]$PublisherCertificateSha256 -eq [bool]$AllowUnsignedDeveloperBuild){
+        throw 'Choose a pinned publisher or explicitly authorize unsigned developer binaries'
+    }
+    $package=Get-Item -LiteralPath $VerifyPackage
+    if($package.Name -cnotmatch '^Orethium-(Wallet|Miner)-0\.11\.0-Windows-x64\.zip$'){
+        throw 'Use the original Windows package filename'
+    }
+    $product=$Matches[1]
+    $prefix="Orethium-$product/"
+    $root=Get-Item -LiteralPath $ExtractedDirectory
+    if(!$root.PSIsContainer -or $root.Attributes -band [IO.FileAttributes]::ReparsePoint){
+        throw 'Use a private directory without links'
+    }
+    $vendorFiles=@('Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll')
+    $nativeFiles=@("Orethium-$product.exe")
+    if($product -ceq 'Wallet'){$nativeFiles+='oth_wallet.dll'}
+    $expected=$nativeFiles+$vendorFiles+@('README.md','THIRD-PARTY.txt','WebView2-LICENSE.txt','WebView2-NOTICE.txt','web/index.html','web/app.js')
+    $zipFile=[IO.File]::Open($package.FullName,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    try{
+        if((Get-FileHash -InputStream $zipFile -Algorithm SHA256).Hash -ne $PackageSha256){throw 'Package digest mismatch'}
+        $zipFile.Position=0
+        $zip=[IO.Compression.ZipArchive]::new($zipFile,[IO.Compression.ZipArchiveMode]::Read,$true)
+        try{
+            $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            $installed=@(Get-ChildItem -LiteralPath $root.FullName -Recurse -Force)
+            if($installed | Where-Object {$_.Attributes -band [IO.FileAttributes]::ReparsePoint}){
+                throw 'Unexpected link in extracted directory'
+            }
+            if($zip.Entries.Count -gt 512 -or $zip.Entries.Count -ne @($installed | Where-Object {!$_.PSIsContainer}).Count){
+                throw 'Unexpected package entry count'
+            }
+            $bytes=0
+            foreach($entry in $zip.Entries){
+                $bytes+=$entry.Length
+                if($entry.Length -gt 64MB -or $bytes -gt 160MB -or
+                    !$entry.FullName.StartsWith($prefix,[StringComparison]::Ordinal)){
+                    throw 'Unexpected archive layout or size'
+                }
+                $relative=$entry.FullName.Substring($prefix.Length)
+                if(!$seen.Add($relative) -or
+                    ($relative -cnotin $expected -and $relative -cnotmatch '^web/(?:assets/|fonts/)?[A-Za-z0-9_-]+\.(?:js|css|html|svg|woff2|png|txt)$')){
+                    throw 'Duplicate or unrecognized package entry'
+                }
+                $path=Join-Path $root.FullName $relative
+                $stream=$entry.Open()
+                try{$digest=(Get-FileHash -InputStream $stream -Algorithm SHA256).Hash}finally{$stream.Dispose()}
+                if((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $digest){throw 'Installed file digest mismatch'}
+                if($relative -cin $nativeFiles){Confirm-PackageBinary $path $false}
+                if($relative -cin $vendorFiles){Confirm-PackageBinary $path $true}
+            }
+            foreach($name in $expected){if(!$seen.Contains($name)){throw 'Missing required package entry'}}
+            [pscustomobject]@{Build=22;Product=$product;Entries=$seen.Count;Sha256=$PackageSha256;
+                PublisherVerified=![bool]$AllowUnsignedDeveloperBuild;MicrosoftDependenciesVerified=$true}
+        }finally{$zip.Dispose()}
+    }finally{$zipFile.Dispose()}
+    return
+}
 $source=Split-Path -Parent $PSScriptRoot
 if(Test-Path -LiteralPath $Destination){throw 'Choose a new build directory'}
 if((Get-FileHash -LiteralPath $NugetZip).Hash -cne 'A570CB0767DB31C525040C4F889AA32CEDBD71FF92D5FC2E0E98B85F9530D44B'){throw 'Require Microsoft.Web.WebView2 1.0.4443.33 package'}
