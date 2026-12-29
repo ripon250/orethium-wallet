@@ -1,0 +1,22 @@
+[package]
+name = "oth-gpu"
+version = "0.11.0"
+edition = "2024"
+publish = false
+description = "Explicit, bounded native Orethium GPU work"
+
+[[bin]]
+name = "oth-gpu"
+path = "../../src/gpu.rs"
+
+[dependencies]
+orethium-local = { default-features = false, path = "../.." }
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "vulkan", "dx12", "metal", "wgsl"] }
+pollster = "0.4"
+data-encoding = "2.8"
+sha2 = { version = "0.11", default-features = false }
+serde_json = "1"
+zeroize = "1.9"
+
+[profile.release]
+strip = true

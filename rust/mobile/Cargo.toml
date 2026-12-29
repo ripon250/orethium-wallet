@@ -1,0 +1,30 @@
+[package]
+name = "oth-wallet"
+version = "0.11.0"
+edition = "2024"
+publish = false
+description = "Suite 04 offline transfer bridge for mobile and desktop"
+
+[lib]
+name = "oth_wallet"
+crate-type = ["cdylib", "staticlib", "rlib"]
+path = "bridge.rs"
+
+[features]
+default = []
+android = ["dep:jni"]
+
+[dependencies]
+aes-gcm = { version = "0.10.3", features = ["zeroize"] }
+data-encoding = "2.8"
+pbkdf2 = { version = "0.12.2", default-features = false, features = ["hmac"] }
+sha2 = "0.10"
+sha3 = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+orethium-local = { default-features = false, path = ".." }
+jni = { version = "0.22.5", optional = true }
+zeroize = "1.9"
+
+[profile.release]
+strip = true

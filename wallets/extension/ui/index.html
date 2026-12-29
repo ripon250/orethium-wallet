@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; img-src 'self' data:; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="theme-color" content="#0c0c19">
+  <title>Orethium • Offline wallet</title>
+  <link rel="stylesheet" href="wallet.css">
+  <script src="wallet.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <img src="oth.png" width="36" height="36" alt="">
+      <b>Orethium</b><span class="status">Local only</span>
+      <button type="button" class="round" id="lock" aria-label="Lock wallet" hidden>Lock</button>
+    </header>
+    <section id="view" aria-live="polite"></section>
+    <p id="error" role="alert" hidden></p>
+    <footer>Local devnet · Build 18 · No real funds</footer>
+  </main>
+</body>
+</html>

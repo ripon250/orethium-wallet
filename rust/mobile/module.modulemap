@@ -1,0 +1,4 @@
+module OthWalletCore {
+    header "oth_wallet.h"
+    export *
+}
